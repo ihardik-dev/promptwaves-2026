@@ -1,14 +1,19 @@
 """Run a citation-checked Gemini debate on the fictional A17 filing."""
 
 import argparse
+from contextlib import suppress
+from hashlib import sha256
 import json
+from pathlib import Path
 import sys
+from tempfile import NamedTemporaryFile
 
 from desk import analyze
 from fact_check import CLAIM_FIELDS, fact_id, verify_claim
 from gemini_client import MODEL, add_key_option, generate_json, read_key, run_cli
 
 
+CHECKPOINT_PATH = Path(__file__).resolve().parent / ".promptwaves" / "debate-a17.json"
 ROLES = {
     "upside": ("Find the reported revenue change.", "Revenue"),
     "downside": ("Find the reported net profit change.", "Net profit"),
@@ -41,7 +46,33 @@ def require_choice(reply, field, options):
     return value
 
 
-def run_debate(api_key, progress=None):
+def read_checkpoint(path):
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeError):
+        return {}
+    except OSError as exc:
+        raise ValueError("Could not read the local debate checkpoint.") from exc
+    return saved if isinstance(saved, dict) else {}
+
+
+def write_checkpoint(path, saved):
+    pending = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+            pending = Path(handle.name)
+            json.dump(saved, handle)
+        pending.replace(path)
+    except OSError as exc:
+        raise ValueError("Could not save the local debate checkpoint.") from exc
+    finally:
+        if pending is not None:
+            with suppress(OSError):
+                pending.unlink(missing_ok=True)
+
+
+def run_debate(api_key, progress=None, *, checkpoint=None):
     practice = analyze("A17")
     facts = {fact_id(fact): fact for fact in practice["facts"]}
     facts_by_metric = {fact["metric"]: id_ for id_, fact in facts.items()}
@@ -52,17 +83,33 @@ def run_debate(api_key, progress=None):
     }
     profit_id = facts_by_metric["Net profit"]
     revenue_id = facts_by_metric["Revenue"]
+    saved = read_checkpoint(checkpoint) if checkpoint is not None else {}
+    signatures = {}
+    resumed = []
 
     def ask(stage, task, packet, fields):
+        prompt = f"{stage}. {task}\nUse only the fictional evidence below.\n{json.dumps(packet)}"
+        signature = sha256(json.dumps([MODEL, prompt, fields], sort_keys=True).encode("utf-8")).hexdigest()
+        signatures[stage] = signature
+        prior = saved.get(stage)
+        if isinstance(prior, dict) and prior.get("signature") == signature:
+            response = prior.get("response")
+            if isinstance(response, dict) and response.keys() == fields.keys():
+                resumed.append(stage)
+                if progress is not None:
+                    progress(f"{stage} (resuming saved response)")
+                return response
         if progress is not None:
             progress(stage)
         try:
-            return generate_json(
-                api_key, f"{stage}. {task}\nUse only the fictional evidence below.\n{json.dumps(packet)}",
-                fields,
-            )
+            return generate_json(api_key, prompt, fields)
         except ValueError as exc:
             raise ValueError(f"{stage}: {exc}") from None
+
+    def remember(stage, response):
+        if checkpoint is not None and stage not in resumed:
+            saved[stage] = {"signature": signatures[stage], "response": response}
+            write_checkpoint(checkpoint, saved)
 
     openings = {}
     for role, (instruction, required_metric) in ROLES.items():
@@ -84,6 +131,7 @@ def run_debate(api_key, progress=None):
         note = verified["quote"]
         if role == "risk":
             note += " These cited figures alone do not explain what drove the profit change."
+        remember(f"{role} opening", claim)
         openings[role] = {
             "id": f"{role}-opening", "role": role, "evidence_id": id_, "note": note, "claim": verified,
         }
@@ -112,6 +160,7 @@ def run_debate(api_key, progress=None):
         needs_counterevidence = disposition == "rebut"
         if needs_counterevidence != (evidence_id != target_evidence_id):
             raise ValueError(f"{role} response chose evidence that does not support its disposition.")
+        remember(f"{role} response", reply)
         notes = {
             "concede": f"I accept the cited result: {citations[target_evidence_id]['quote']}",
             "rebut": f"I accept the reported figure, and weigh it alongside this result: {citations[evidence_id]['quote']}",
@@ -147,8 +196,10 @@ def run_debate(api_key, progress=None):
     emphasis = require_choice(decision, "emphasis", EMPHASIS)
     objection_id = require_choice(decision, "strongest_objection_id", objections)
     follow_up = require_choice(decision, "evidence_needed", FOLLOW_UP)
+    remember("judge decision", decision)
     return {
         "dataset": practice["dataset"], "company": practice["company"], "model": MODEL,
+        "resumed_stages": resumed,
         "evidence": citations, "openings": list(openings.values()), "replies": list(replies.values()),
         "judge": {
             "emphasis": emphasis,
@@ -164,9 +215,27 @@ def run_debate(api_key, progress=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_key_option(parser)
+    parser.add_argument("--restart", action="store_true", help="Start over and discard any saved turns.")
     args = parser.parse_args()
     api_key = read_key(parser, args.prompt_key)
-    return run_cli(lambda: run_debate(api_key, progress=lambda stage: print(stage, file=sys.stderr)))
+
+    def run():
+        if args.restart:
+            try:
+                CHECKPOINT_PATH.unlink(missing_ok=True)
+            except OSError as exc:
+                raise ValueError("Could not discard the local debate checkpoint.") from exc
+        return run_debate(api_key, progress=lambda stage: print(stage, file=sys.stderr), checkpoint=CHECKPOINT_PATH)
+
+    status = run_cli(run)
+    if status == 0:
+        try:
+            CHECKPOINT_PATH.unlink(missing_ok=True)
+        except OSError:
+            print("Could not clear the local debate checkpoint.", file=sys.stderr)
+    elif CHECKPOINT_PATH.exists():
+        print("Rerun the same command without --restart to resume the verified turns.", file=sys.stderr)
+    return status
 
 
 if __name__ == "__main__":

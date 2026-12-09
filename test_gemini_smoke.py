@@ -2,7 +2,7 @@ from io import BytesIO, StringIO
 import json
 import unittest
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 from gemini_smoke import main, run_smoke
 
@@ -81,3 +81,18 @@ class GeminiSmokeTests(unittest.TestCase):
                 ):
                     run_smoke("fake-test-key")
                 self.assertEqual(send.call_count, attempts)
+
+    def test_retries_a_read_timeout_and_a_wrapped_connection_reset(self):
+        with (
+            patch("gemini_client.urlopen", side_effect=[
+                TimeoutError(), URLError(ConnectionResetError()), self.response(),
+            ]) as send,
+            patch("gemini_client.sleep") as sleep,
+            patch("sys.stderr", new_callable=StringIO) as stderr,
+        ):
+            report = run_smoke("fake-test-key")
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        self.assertIn("timed out", stderr.getvalue())
+        self.assertIn("connection interrupted", stderr.getvalue())
+        self.assertEqual(report["verified_claim"]["magnitude_pct"], 3)

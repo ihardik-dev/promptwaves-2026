@@ -5,3 +5,4 @@ __pycache__/
 !.env.example
 *.pem
 .streamlit/secrets.toml
+.promptwaves/

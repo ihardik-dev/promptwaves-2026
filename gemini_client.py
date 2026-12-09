@@ -33,7 +33,7 @@ def generate_json(api_key, prompt, fields):
     request.add_unredirected_header("x-goog-api-key", api_key)
     for delay in (1, 2, None):
         try:
-            with urlopen(request, timeout=20) as response:
+            with urlopen(request, timeout=30) as response:
                 envelope = json.load(response)
             break
         except HTTPError as exc:
@@ -48,8 +48,14 @@ def generate_json(api_key, prompt, fields):
                 if delay > 5:
                     raise
             exc.close()
-            print(f"Gemini temporarily unavailable (HTTP 503). Retrying in {delay}s.", file=sys.stderr)
-            sleep(delay)
+            reason = "Gemini temporarily unavailable (HTTP 503)"
+        except (URLError, TimeoutError, ConnectionError) as exc:
+            cause = exc.reason if isinstance(exc, URLError) else exc
+            if delay is None or not isinstance(cause, (TimeoutError, ConnectionError)):
+                raise
+            reason = "Gemini request timed out" if isinstance(cause, TimeoutError) else "Gemini connection interrupted"
+        print(f"{reason}. Retrying in {delay}s.", file=sys.stderr)
+        sleep(delay)
 
     try:
         candidate = envelope["candidates"][0]
@@ -97,7 +103,7 @@ def run_cli(run):
         }
         print(f"Gemini request failed (HTTP {exc.code}). {hints.get(exc.code, 'Try again later.')}", file=sys.stderr)
         return 1
-    except (URLError, TimeoutError):
+    except (URLError, TimeoutError, ConnectionError):
         print("Could not reach Gemini before the connection failed or timed out.", file=sys.stderr)
         return 1
     except json.JSONDecodeError:

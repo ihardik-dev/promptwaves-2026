@@ -1,5 +1,7 @@
 from io import BytesIO, StringIO
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -37,6 +39,8 @@ class DebateTests(unittest.TestCase):
             "finishReason": "STOP", "content": {"parts": [{"text": json.dumps(value)}]},
         }]}).encode()) for value in decisions]
         with (
+            TemporaryDirectory() as directory,
+            patch("debate_cli.CHECKPOINT_PATH", Path(directory) / "checkpoint.json"),
             patch("sys.argv", ["debate_cli.py"]),
             patch.dict("os.environ", {"GEMINI_API_KEY": "fake-test-key"}),
             patch("gemini_client.urlopen", side_effect=responses) as send,
@@ -44,6 +48,7 @@ class DebateTests(unittest.TestCase):
             patch("sys.stderr", new_callable=StringIO),
         ):
             self.assertEqual(main(), 0)
+            self.assertFalse((Path(directory) / "checkpoint.json").exists())
 
         report = json.loads(stdout.getvalue())
         self.assertEqual(send.call_count, 7)
@@ -82,3 +87,24 @@ class DebateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not support its disposition"):
                 run_debate("fake-test-key")
         self.assertEqual(generate.call_count, 4)
+
+    def test_resume_after_risk_response_timeout_reuses_only_verified_turns(self):
+        judge = {"emphasis": "balanced", "strongest_objection_id": "risk-reply",
+                 "evidence_needed": "cost_breakdown"}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "checkpoint.json"
+            with patch("debate_cli.generate_json", side_effect=[
+                self.upside, self.downside, self.downside, *self.replies()[:2], TimeoutError(),
+            ]):
+                with self.assertRaises(TimeoutError):
+                    run_debate("fake-test-key", checkpoint=path)
+            saved = path.read_text(encoding="utf-8")
+            self.assertEqual(len(json.loads(saved)), 5)
+            self.assertNotIn("fake-test-key", saved)
+
+            with patch("debate_cli.generate_json", side_effect=[self.replies()[2], judge]) as generate:
+                report = run_debate("fake-test-key", checkpoint=path)
+            self.assertEqual(generate.call_count, 2)
+            self.assertTrue(generate.call_args_list[0].args[1].startswith("risk response"))
+            self.assertEqual(len(report["resumed_stages"]), 5)
+            self.assertEqual(report["judge"]["strongest_objection"]["id"], "risk-reply")

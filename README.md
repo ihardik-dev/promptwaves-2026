@@ -8,7 +8,7 @@ Create a key for a **Free Tier project without billing enabled** in [Google AI S
 python gemini_smoke.py --prompt-key
 ```
 
-This calls Gemini 3.1 Flash-Lite using only the fictional A17 results passage. It retries a temporary HTTP 503 up to twice and stops if Google requests a longer wait. It prints the model and verified claim if the returned citation, metric, direction, period and value agree with the local fixture. [Gemini free-tier pricing](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite#pricing)
+This calls Gemini 3.1 Flash-Lite using only the fictional A17 results passage. It retries timeouts, interrupted connections and temporary HTTP 503 responses up to twice. It prints the model and verified claim if the returned citation, metric, direction, period and value agree with the local fixture. [Gemini free-tier pricing](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite#pricing)
 
 ## Fictional analyst debate
 
@@ -19,6 +19,8 @@ python debate_cli.py --prompt-key
 The debate uses only the fictional A17 quarterly results. It makes seven Gemini calls before retries: three openings, three replies, and one judgment. The upside, downside, and risk roles respond to identified openings. The judge selects which evidence gets the most weight, which objection to preserve, and what further evidence could change the view.
 
 The CLI shows progress in the terminal and writes the complete result as JSON. Every fact has a document ID, passage label, exact quote and character span. Python validates the model's numeric claims and renders the result using verified facts and selected reasoning options. An unsupported claim stops the run before the judge sees it. Real market data stays in the separate market CLI.
+
+If the debate is interrupted, rerun the same command to resume verified turns from the local checkpoint. Use `--restart` to discard progress and run all seven stages again. The checkpoint stores only practice results, never the API key, and is cleared after a successful run.
 
 ## Market data CLI
 
