@@ -11,6 +11,8 @@ The demo opens on Reliance Industries. It shows the last locally verified tradin
 
 Open **Analyst debate** for three rules-based perspectives on Reliance's Q2 FY27 filing. The analysts weigh revenue, financing costs and oil and gas earnings, then respond to one another before the judge gives a thesis. The public review uses locally verified directions and page links. It requires no model key.
 
+In **Market shock**, load the genuine announcement or the simulated rumour and select **Verify and rerun**. The app looks up the date and ISIN in the issuer’s current [Notices](https://www.ril.com/investors/resource-center/notices) and checks the payment confirmation on page 1 of the linked PDF. The verifier currently covers commercial-paper repayments. To test pasted document text, add instruction lines around a supported claim. The app checks each supported line independently, excludes the rest, and updates the thesis only for an accepted submission. The forecast is held fixed during the comparison.
+
 Use the company selector to try the five fictional companies A17, B04, C12, D28, and E43. Each has its own filing, scenario and registered correction. On A17, the correction revises net profit from a 3% decline to a 7% decline. The neutral practice forecast stays fixed until there is a validated forecast model.
 
 Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for practice companies. The A17 baseline includes a recorded debate. Fictional filing evidence and feed review work without a key for all five.

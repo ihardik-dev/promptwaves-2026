@@ -26,6 +26,7 @@ from market_sources import (
 )
 from practice_shock import correction_document, review_feed, sample_rumour
 from reliance_debate import SIGNALS, run_reliance_debate
+from reliance_shock import EXAMPLE, RUMOUR, review_reliance_shock, shock_thesis
 
 
 STYLE = Path(__file__).with_name("frontend.css")
@@ -229,13 +230,15 @@ def render_shock(company, scenarios):
 def render_reliance(now):
     st.title("Reliance Industries")
     st.caption("NSE · RELIANCE · Benchmark NIFTY 50")
-    evidence, debate, forecast = st.tabs(["Evidence", "Analyst debate", "Forecast"])
+    evidence, debate, forecast, shock = st.tabs(["Evidence", "Analyst debate", "Forecast", "Market shock"])
     with evidence:
         render_reliance_evidence(now)
     with debate:
         render_reliance_debate(now)
     with forecast:
         render_reliance_forecast(now)
+    with shock:
+        render_reliance_shock(now)
 
 
 def render_reliance_evidence(now):
@@ -291,8 +294,7 @@ def render_reliance_evidence(now):
 
 def render_reliance_debate(now):
     try:
-        check = json.loads(RELIANCE_DEBATE_CHECK.read_text(encoding="utf-8-sig"))
-        debate = run_reliance_debate(check, now)
+        debate = load_reliance_debate(now)
     except (OSError, ValueError, TypeError, KeyError):
         st.warning("The Reliance debate needs a verified check of all three filing signals.")
         return
@@ -318,6 +320,72 @@ def render_reliance_debate(now):
         st.markdown(f"**Strongest objection** · {debate['strongest_objection']}")
         st.markdown(f"**What would change the view** · {debate['revision_trigger']}")
         st.caption("EBITDA measures earnings before interest, taxes, depreciation and amortization.")
+
+
+def load_reliance_debate(now):
+    check = json.loads(RELIANCE_DEBATE_CHECK.read_text(encoding="utf-8-sig"))
+    return run_reliance_debate(check, now)
+
+
+def render_reliance_shock(now):
+    st.header("Review a Reliance market shock")
+    st.caption("Paste a claim or a short document. Put each repayment claim on its own line with the ISIN and date (YYYY-MM-DD).")
+    with st.container(horizontal=True):
+        st.button("Load genuine announcement", on_click=st.session_state.__setitem__,
+                  args=("reliance_shock_item", EXAMPLE))
+        st.button("Load simulated rumour", on_click=st.session_state.__setitem__,
+                  args=("reliance_shock_item", RUMOUR))
+    with st.form("reliance_shock"):
+        item = st.text_area("Feed item", key="reliance_shock_item", max_chars=2_000)
+        submitted = st.form_submit_button("Verify and rerun", type="primary", key="review_reliance_shock")
+    if submitted:
+        st.session_state.pop("reliance_shock_review", None)
+        try:
+            baseline = load_reliance_debate(now)["thesis"]
+        except (OSError, KeyError, TypeError, ValueError):
+            st.warning("A verified Reliance baseline is required to rerun the analysis.")
+            return
+        try:
+            with st.spinner("Checking Reliance’s official notices…"):
+                outcomes = review_reliance_shock(item, now)
+        except ValueError as exc:
+            st.warning(str(exc))
+        else:
+            st.session_state["reliance_shock_review"] = (baseline, outcomes)
+
+    if "reliance_shock_review" not in st.session_state:
+        return
+    baseline, outcomes = st.session_state["reliance_shock_review"]
+    st.subheader("Verification results")
+    for outcome in outcomes:
+        status = {
+            "accepted": "Accepted",
+            "contradicted": "Excluded · Contradicted by issuer",
+            "unverified": "Excluded · Unverified",
+            "excluded": "Excluded · Unverified or unsupported text",
+        }[outcome.status]
+        if outcome.status == "accepted":
+            st.success(f"{status} · {outcome.reason}")
+        else:
+            st.warning(f"{status} · {outcome.reason}")
+        st.text(outcome.text)
+        if outcome.source_url:
+            date_label = f" · {outcome.day:%d %b %Y}" if outcome.day else ""
+            label = "Candidate issuer notice" if outcome.status == "unverified" else "Issuer payment confirmation"
+            st.caption(f"[{label} · PDF page 1{date_label}]({outcome.source_url})")
+
+    updated = shock_thesis(baseline, outcomes)
+    before, after = st.columns(2)
+    with before, st.container(border=True):
+        st.subheader("Before")
+        st.markdown(baseline)
+    with after, st.container(border=True):
+        st.subheader("After")
+        st.markdown(updated)
+        if updated == baseline:
+            st.caption("The review added no verified evidence to the thesis.")
+        else:
+            st.caption("The new evidence changes the liquidity discussion. The 20-session forecast uses price history and stays fixed.")
 
 
 def render_reliance_forecast(now):
