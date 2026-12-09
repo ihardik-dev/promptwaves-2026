@@ -39,7 +39,8 @@ def request_turn(generate, api_key, prompt, choices):
         r"(?:What|Which|When|How|Would|Could|Does|Do|Is|Are|Can) [A-Za-z ,.'’&()\-]+\?", question,
         flags=re.IGNORECASE,
     ):
-        raise ValueError("The model returned an unsupported follow-up question.")
+        # The citation and decision fields have already passed validation.
+        response["question"] = None
     return response
 
 

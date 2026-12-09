@@ -85,13 +85,24 @@ class LiveRelianceResearchTests(unittest.TestCase):
         for reply in debate["replies"].values():
             self.assertIn(reply["evidence_id"], debate["evidence"])
 
-    def test_unknown_id_or_unverified_numeric_text_cannot_render(self):
+    def test_unknown_id_rejects_the_turn(self):
         checked, _ = self.refresh()
-        cases = (
-            {"evidence_id": "invented", "stance": "supports", "question": "What should we test?"},
-            {"evidence_id": "new:tax-penalty", "stance": "supports", "question": "What caused profit to rise by 18%?"},
-        )
-        for bad_response in cases:
-            with self.subTest(bad_response=bad_response), self.assertRaises(ValueError):
-                run_live_debate("test-key", prior_reliance_findings(), checked.findings,
-                                generate=lambda *args: bad_response)
+        response = {"evidence_id": "invented", "stance": "supports", "question": "What should we test?"}
+        with self.assertRaises(ValueError):
+            run_live_debate("test-key", prior_reliance_findings(), checked.findings,
+                            generate=lambda *args: response)
+
+    def test_unsupported_question_is_removed_without_losing_verified_turns(self):
+        checked, _ = self.refresh()
+
+        def generate(_, prompt, fields):
+            self.assertNotIn("18%", prompt)
+            return {
+                **{name: schema["enum"][0] for name, schema in fields.items() if "enum" in schema},
+                "question": "What caused profit to rise by 18%?",
+            }
+
+        debate = run_live_debate("test-key", prior_reliance_findings(), checked.findings, generate=generate)
+        self.assertIsNone(debate["replies"]["risk"]["question"])
+        self.assertIsNone(debate["judge"]["question"])
+        self.assertEqual(debate["judge"]["new_evidence_id"], "new:tax-penalty")

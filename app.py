@@ -440,12 +440,14 @@ def render_live_reliance_debate(now):
             st.markdown(f"**Opening · {opening['stance'].capitalize()}**")
             st.markdown(fact.statement)
             render_research_citation(fact)
-            st.text(opening["question"])
+            if opening["question"]:
+                st.text(opening["question"])
             response = ledger[reply["evidence_id"]]
             st.markdown(f"**Reply to {RESPONDS_TO[role]} · {reply['reply'].capitalize()}**")
             st.markdown(response.statement)
             render_research_citation(response)
-            st.text(reply["question"])
+            if reply["question"]:
+                st.text(reply["question"])
     judge = debate["judge"]
     with st.container(border=True):
         st.subheader("Judge’s decision")
@@ -456,10 +458,15 @@ def render_live_reliance_debate(now):
             render_research_citation(fact)
         objection = judge["strongest_objection"]
         st.markdown(f"**Strongest objection · {objection.title()} analyst**")
-        st.text(debate["replies"][objection]["question"])
-        render_research_citation(ledger[debate["replies"][objection]["evidence_id"]])
-        st.markdown("**What would change the view**")
-        st.text(judge["question"])
+        objection_reply = debate["replies"][objection]
+        objection_fact = ledger[objection_reply["evidence_id"]]
+        st.markdown(objection_fact.statement)
+        if objection_reply["question"]:
+            st.text(objection_reply["question"])
+        render_research_citation(objection_fact)
+        if judge["question"]:
+            st.markdown("**What would change the view**")
+            st.text(judge["question"])
     return True
 
 
