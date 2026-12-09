@@ -29,6 +29,8 @@ from practice_shock import correction_document, review_feed, sample_rumour
 from paper_portfolio import (
     DRAWDOWN_LIMIT, POSITION_LIMIT, SECTOR_LIMIT, allocate, read_candidates, sample_candidates, stress,
 )
+from peer_debate import DEBATES
+from peer_shock import EVENTS, peer_shock_thesis, review_peer_shock
 from reliance_debate import SIGNALS, run_reliance_debate
 from reliance_shock import EXAMPLE, RUMOUR, review_reliance_shock, shock_thesis
 from research_feed import FEED_URL, fetch_regulatory_feed
@@ -49,6 +51,7 @@ SESSION_LABELS = {
     "calendar_conflict": "Date conflicts with the NSE calendar",
     "latest_expected_close": "Latest expected close",
 }
+RESEARCH_TABS = ("Evidence", "Analyst debate", "Forecast", "Market shock", "Paper portfolio", "Feed")
 
 
 def format_change(fact):
@@ -236,9 +239,7 @@ def render_shock(company, scenarios):
 def render_reliance(now):
     st.title("Reliance Industries")
     st.caption("NSE · RELIANCE · Benchmark NIFTY 50")
-    evidence, debate, forecast, shock, portfolio, feed = st.tabs(
-        ["Evidence", "Analyst debate", "Forecast", "Market shock", "Paper portfolio", "Feed"]
-    )
+    evidence, debate, forecast, shock, portfolio, feed = st.tabs(RESEARCH_TABS)
     with evidence:
         render_reliance_evidence(now)
         render_company_evidence(COMPANIES["RELIANCE"].evidence[1:], now)
@@ -371,6 +372,10 @@ def render_reliance_shock(now):
     if "reliance_shock_review" not in st.session_state:
         return
     baseline, outcomes = st.session_state["reliance_shock_review"]
+    render_shock_results(baseline, shock_thesis(baseline, outcomes), outcomes)
+
+
+def render_shock_results(baseline, updated, outcomes, *, corroboration_url=None):
     st.subheader("Verification results")
     for outcome in outcomes:
         status = {
@@ -388,8 +393,8 @@ def render_reliance_shock(now):
             date_label = f" · {outcome.day:%d %b %Y}" if outcome.day else ""
             label = "Candidate official source" if outcome.status == "unverified" else outcome.locator
             st.caption(f"[{label}{date_label}]({outcome.source_url})")
-
-    updated = shock_thesis(baseline, outcomes)
+        if corroboration_url and outcome.status == "accepted" and outcome.kind == "corporate":
+            st.caption(f"[Counterparty corroboration · Industrial validation section]({corroboration_url})")
     before, after = st.columns(2)
     with before, st.container(border=True):
         st.subheader("Before")
@@ -497,15 +502,80 @@ def render_watchlist_company(ticker, now):
     company = COMPANIES[ticker]
     st.title(company.instrument.name)
     st.caption(f"NSE · {ticker} · {company.sector} · Benchmark NIFTY 50")
-    evidence, forecast, portfolio, feed = st.tabs(["Evidence", "Forecast", "Paper portfolio", "Feed"])
+    evidence, debate, forecast, shock, portfolio, feed = st.tabs(RESEARCH_TABS)
     with evidence:
         render_company_evidence(company.evidence, now)
+    with debate:
+        render_peer_debate(ticker, now)
     with forecast:
         render_company_forecast(ticker, now)
+    with shock:
+        render_peer_shock(ticker, now)
     with portfolio:
         render_paper_portfolio(now)
     with feed:
         render_research_feed(ticker, now)
+
+
+def render_peer_debate(ticker, now):
+    debate = DEBATES[ticker]
+    if not debate.available(now):
+        st.warning("The debate is unavailable until all cited evidence is public.")
+        return
+    st.caption(f"Q2 FY27 · Evidence through {debate.cutoff:%d %b %Y} · Rules-based review")
+    if (now.date() - debate.cutoff).days > FILING_MAX_AGE_DAYS:
+        st.warning("Historical debate. The evidence is past the desk’s 120-day age limit.")
+    roles = ("Upside", "Downside", "Risk")
+    for role, argument, opposing in zip(roles, debate.arguments, (1, 0, 0)):
+        with st.expander(f"{role} analyst", expanded=True):
+            st.markdown(f"**{argument.fact}** {argument.inference}")
+            st.caption(f"[{argument.locator}]({argument.source.url})")
+            target = debate.arguments[opposing]
+            st.markdown(f"**Reply to {roles[opposing].lower()}** · {argument.reply}")
+            st.caption(f"[Evidence under discussion · {target.locator}]({target.source.url})")
+    with st.container(border=True):
+        st.subheader("Judge’s decision")
+        st.markdown(debate.thesis)
+        st.caption(" · ".join(
+            f"[{role} evidence]({argument.source.url})" for role, argument in zip(roles, debate.arguments)
+        ))
+        st.markdown(f"**Strongest objection** · {debate.strongest_objection}")
+        st.markdown(f"**What would change the view** · {debate.revision_trigger}")
+
+
+def render_peer_shock(ticker, now):
+    company = COMPANIES[ticker]
+    debate = DEBATES[ticker]
+    event = EVENTS[ticker]
+    st.header(f"Market shock · {company.instrument.name}")
+    st.caption("Paste one dated claim per line. The examples show the formats for the registered announcement and RBI repo-rate changes.")
+    item_key = f"shock_item_{ticker}"
+    result_key = f"shock_review_{ticker}"
+    with st.container(horizontal=True):
+        for label, example in (
+            ("Company announcement", event.example),
+            ("RBI rate hike", RATE_EXAMPLE),
+            ("Simulated rumour", f"A social post guarantees that {ticker} will double this month."),
+        ):
+            st.button(label, key=f"{label}_{ticker}", on_click=st.session_state.__setitem__, args=(item_key, example))
+    with st.form(f"shock_form_{ticker}"):
+        item = st.text_area("Feed item", key=item_key, max_chars=2_000)
+        submitted = st.form_submit_button("Verify and rerun", type="primary", key=f"review_shock_{ticker}")
+    if submitted:
+        st.session_state.pop(result_key, None)
+        if not debate.available(now):
+            st.warning("A dated company baseline is required to rerun the analysis.")
+            return
+        try:
+            with st.spinner("Checking official documents…"):
+                st.session_state[result_key] = review_peer_shock(ticker, item, now)
+        except ValueError as exc:
+            st.warning(str(exc))
+    if result_key in st.session_state:
+        baseline = debate.thesis
+        outcomes = st.session_state[result_key]
+        render_shock_results(baseline, peer_shock_thesis(ticker, baseline, outcomes), outcomes,
+                             corroboration_url=event.corroboration_url)
 
 
 def format_rupees(value):
