@@ -1,0 +1,6 @@
+[
+  {"id":"a17-results","company":"A17","day":18,"kind":"results","passage":"Quarterly results, paragraph 1","text":"Revenue rose 12% year over year. Net profit fell 3% year over year."},
+  {"id":"b04-results","company":"B04","day":19,"kind":"results","passage":"Quarterly results, paragraph 2","text":"Revenue fell 2% year over year. Net profit rose 5% year over year."},
+  {"id":"a17-call","company":"A17","day":20,"kind":"earnings call","passage":"Prepared remarks, paragraph 1","text":"Management said demand remained uneven across regions."},
+  {"id":"b04-call","company":"B04","day":20,"kind":"earnings call","passage":"Prepared remarks, paragraph 1","text":"Management said the timing of orders remained uncertain."}
+]
