@@ -1,0 +1,84 @@
+from io import BytesIO, StringIO
+import json
+import unittest
+from unittest.mock import patch
+
+from debate_cli import main, run_debate
+from desk import analyze
+from fact_check import fact_id
+
+
+class DebateTests(unittest.TestCase):
+    def setUp(self):
+        self.practice = analyze("A17")
+        revenue, profit = self.practice["facts"]
+        self.revenue_id, self.profit_id = fact_id(revenue), fact_id(profit)
+        self.upside = {
+            "citation_id": "a17-results", "metric": "Revenue", "direction": "rose",
+            "magnitude_pct": 12, "period": "year over year",
+        }
+        self.downside = self.upside | {"metric": "Net profit", "direction": "fell", "magnitude_pct": 3}
+
+    def replies(self):
+        return [
+            {"target_id": "downside-opening", "disposition": "rebut", "evidence_id": self.revenue_id},
+            {"target_id": "upside-opening", "disposition": "rebut", "evidence_id": self.profit_id},
+            {"target_id": "upside-opening", "disposition": "unresolved", "evidence_id": self.revenue_id},
+        ]
+
+    def test_cli_runs_all_seven_calls_and_links_the_judgment_to_verified_evidence(self):
+        decisions = [
+            self.upside, self.downside, self.downside,
+            *self.replies(),
+            {"emphasis": "profitability", "strongest_objection_id": "downside-reply",
+             "evidence_needed": "cost_breakdown"},
+        ]
+        responses = [BytesIO(json.dumps({"candidates": [{
+            "finishReason": "STOP", "content": {"parts": [{"text": json.dumps(value)}]},
+        }]}).encode()) for value in decisions]
+        with (
+            patch("sys.argv", ["debate_cli.py"]),
+            patch.dict("os.environ", {"GEMINI_API_KEY": "fake-test-key"}),
+            patch("gemini_client.urlopen", side_effect=responses) as send,
+            patch("sys.stdout", new_callable=StringIO) as stdout,
+            patch("sys.stderr", new_callable=StringIO),
+        ):
+            self.assertEqual(main(), 0)
+
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(send.call_count, 7)
+        self.assertEqual(report["dataset"], "Fictional practice data")
+        self.assertEqual({opening["role"] for opening in report["openings"]}, {"upside", "downside", "risk"})
+        self.assertEqual(
+            [(reply["role"], reply["responds_to"]) for reply in report["replies"]],
+            [("upside", "downside-opening"), ("downside", "upside-opening"), ("risk", "upside-opening")],
+        )
+        judge = report["judge"]
+        self.assertEqual(judge["emphasis"], "profitability")
+        self.assertEqual(judge["strongest_objection"]["id"], "downside-reply")
+        self.assertIn("reconciliation", judge["what_would_change_the_view"])
+        self.assertIn("Revenue rose 12%", judge["thesis"])
+        self.assertIn("Net profit fell 3%", judge["thesis"])
+        documents = {doc["id"]: doc["text"] for doc in self.practice["documents"]}
+        for evidence_id in judge["evidence_ids"]:
+            citation = report["evidence"][evidence_id]
+            self.assertEqual(documents[citation["document_id"]][slice(*citation["span"])], citation["quote"])
+        for call in send.call_args_list:
+            self.assertNotIn(b"b04-results", call.args[0].data)
+            self.assertNotIn(b"a17-call", call.args[0].data)
+
+    def test_rejects_false_profit_claim_with_correct_document_before_judge(self):
+        false_profit = self.downside | {"direction": "rose", "magnitude_pct": 12}
+        with patch("debate_cli.generate_json", side_effect=[self.upside, false_profit]) as generate:
+            with self.assertRaisesRegex(ValueError, "downside opening rejected"):
+                run_debate("fake-test-key")
+        self.assertEqual(generate.call_count, 2)
+
+    def test_rejects_a_rebuttal_that_cites_only_the_claim_it_is_responding_to(self):
+        invalid_reply = self.replies()[0] | {"evidence_id": self.profit_id}
+        with patch("debate_cli.generate_json", side_effect=[
+            self.upside, self.downside, self.downside, invalid_reply,
+        ]) as generate:
+            with self.assertRaisesRegex(ValueError, "does not support its disposition"):
+                run_debate("fake-test-key")
+        self.assertEqual(generate.call_count, 4)

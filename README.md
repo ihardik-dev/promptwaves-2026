@@ -1,0 +1,49 @@
+# PromptWaves research desk
+
+## Gemini connection test
+
+Create a key for a **Free Tier project without billing enabled** in [Google AI Studio](https://aistudio.google.com/api-keys). Run the command in an interactive terminal, then enter the key at the hidden prompt. You can also set `GEMINI_API_KEY` in your environment and run the command without `--prompt-key`. Keep the key out of chat and Git.
+
+```powershell
+python gemini_smoke.py --prompt-key
+```
+
+This calls Gemini 3.1 Flash-Lite using only the fictional A17 results passage. It retries a temporary HTTP 503 up to twice and stops if Google requests a longer wait. It prints the model and verified claim if the returned citation, metric, direction, period and value agree with the local fixture. [Gemini free-tier pricing](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite#pricing)
+
+## Fictional analyst debate
+
+```powershell
+python debate_cli.py --prompt-key
+```
+
+The debate uses only the fictional A17 quarterly results. It makes seven Gemini calls before retries: three openings, three replies, and one judgment. The upside, downside, and risk roles respond to identified openings. The judge selects which evidence gets the most weight, which objection to preserve, and what further evidence could change the view.
+
+The CLI shows progress in the terminal and writes the complete result as JSON. Every fact has a document ID, passage label, exact quote and character span. Python validates the model's numeric claims and renders the result using verified facts and selected reasoning options. An unsupported claim stops the run before the judge sees it. Real market data stays in the separate market CLI.
+
+## Market data CLI
+
+Milestone 1 is a local, zero-cost CLI. It retrieves daily closes for Reliance Industries and the NIFTY 50 price index and verifies a passage in Reliance's exchange filing. It does not need a market-data API key.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe market_cli.py
+.\.venv\Scripts\python.exe market_cli.py --json
+.\.venv\Scripts\python.exe -m unittest -v
+```
+
+Use Python 3.11 or newer. Setup was verified with Python 3.14. The JSON report includes links to individual sources and applicable usage notices. Exit code 0 means there is a fresh same-session pair and a verified results passage. Exit code 1 preserves the available evidence and denotes partial, stale or unverified results.
+
+The prices are completed daily observations. The CLI compares the latest shared session with the expected NSE close and flags a stale shared pair. When no shared session exists, it shows any individually available values and skips comparison. The calendar check covers December 2026 and uses 16:00 IST as a conservative eligibility threshold for same-day daily bars, including the closing auction. Outside the verified calendar range it reports calendar freshness as unknown. A source outage returns unavailable data. Market rows and filings are fetched in memory each run. The CLI checks one registered Q2 FY27 filing against its published date, the results section and a 120-day age threshold. It does not discover newer filings.
+
+## Sources and public display
+
+| Source | Use in this build | Public display status |
+|---|---|---|
+| [Yahoo Finance RELIANCE.NS](https://finance.yahoo.com/quote/RELIANCE.NS/history/) and [Yahoo Finance NIFTY 50](https://finance.yahoo.com/quote/%5ENSEI/history/) via [yfinance](https://github.com/ranaroussi/yfinance) | Local quote research. Daily Close with `auto_adjust=False`, in INR for the stock and index points for the benchmark. | Yahoo Finance says the supplied data must not be redistributed. Keep the raw rows and local CLI reports out of the public demo and repo. [Provider notice](https://in.help.yahoo.com/kb/SLN2310.html) |
+| [Reliance financial results filing](https://www.ril.com/sites/default/files/2026-10/SE_30102026_MR.pdf#page=3) | Local reading of the October 30, 2026 exchange submission. PDF page 3, first Gross Revenue bullet under Quarterly Performance. The CLI extracts the wording directly, with PDF whitespace normalized. | Provide a link to the source for readers. Republishing the excerpt or PDF is not cleared by the site's personal-use notice. [Reliance legal notice](https://www.ril.com/legal-notice) |
+| [NSE holiday circular](https://nsearchives.nseindia.com/content/circulars/CMTR71775.pdf) and [closing auction FAQ](https://www.nseindia.com/static/trade/continuous-markets-FAQs) | Reference for the December calendar and the after-close timing assumption. | Linked as references. No exchange quote data comes from this adapter. |
+
+No zero-cost price source has been cleared for public display for this build. A public deployment needs an alternate source with suitable terms or express permission. See [ARCHITECTURE.md](ARCHITECTURE.md) for the revised handbook decisions.
+
+The fictional practice CLI in `desk.py` is the offline baseline. Python, yfinance and pypdf are used in Milestone 1. Codex assisted with planning, implementation and tests. Runtime LLM inference is outside this milestone.
