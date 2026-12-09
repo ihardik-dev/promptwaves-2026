@@ -26,6 +26,9 @@ from market_sources import (
     session_freshness,
 )
 from practice_shock import correction_document, review_feed, sample_rumour
+from paper_portfolio import (
+    DRAWDOWN_LIMIT, POSITION_LIMIT, SECTOR_LIMIT, allocate, read_candidates, sample_candidates, stress,
+)
 from reliance_debate import SIGNALS, run_reliance_debate
 from reliance_shock import EXAMPLE, RUMOUR, review_reliance_shock, shock_thesis
 from research_feed import FEED_URL, fetch_regulatory_feed
@@ -233,7 +236,9 @@ def render_shock(company, scenarios):
 def render_reliance(now):
     st.title("Reliance Industries")
     st.caption("NSE · RELIANCE · Benchmark NIFTY 50")
-    evidence, debate, forecast, shock, feed = st.tabs(["Evidence", "Analyst debate", "Forecast", "Market shock", "Feed"])
+    evidence, debate, forecast, shock, portfolio, feed = st.tabs(
+        ["Evidence", "Analyst debate", "Forecast", "Market shock", "Paper portfolio", "Feed"]
+    )
     with evidence:
         render_reliance_evidence(now)
         render_company_evidence(COMPANIES["RELIANCE"].evidence[1:], now)
@@ -243,6 +248,8 @@ def render_reliance(now):
         render_company_forecast("RELIANCE", now)
     with shock:
         render_reliance_shock(now)
+    with portfolio:
+        render_paper_portfolio(now)
     with feed:
         render_research_feed("RELIANCE", now)
 
@@ -490,13 +497,80 @@ def render_watchlist_company(ticker, now):
     company = COMPANIES[ticker]
     st.title(company.instrument.name)
     st.caption(f"NSE · {ticker} · {company.sector} · Benchmark NIFTY 50")
-    evidence, forecast, feed = st.tabs(["Evidence", "Forecast", "Feed"])
+    evidence, forecast, portfolio, feed = st.tabs(["Evidence", "Forecast", "Paper portfolio", "Feed"])
     with evidence:
         render_company_evidence(company.evidence, now)
     with forecast:
         render_company_forecast(ticker, now)
+    with portfolio:
+        render_paper_portfolio(now)
     with feed:
         render_research_feed(ticker, now)
+
+
+def format_rupees(value):
+    return f"₹{value:,.2f}"
+
+
+def render_paper_portfolio(now):
+    st.header("Paper portfolio")
+    st.caption("Virtual cash and simulated holdings. Educational use only.")
+    mode = st.radio("Portfolio inputs", ["Latest saved forecasts", "Sample selloff"], horizontal=True, key="paper_mode")
+    if mode == "Sample selloff":
+        st.info("Sample inputs. The three probabilities and the selloff are hypothetical.")
+        candidates = sample_candidates()
+    else:
+        st.caption("Uses local forecasts and closing prices for the latest verified NSE session.")
+        candidates = read_candidates(now)
+    portfolio = allocate(candidates)
+
+    capital, invested, cash = st.columns(3)
+    capital.metric("Starting equity", format_rupees(portfolio.capital))
+    invested.metric("Simulated holdings", format_rupees(portfolio.capital - portfolio.cash))
+    cash.metric("Cash", format_rupees(portfolio.cash))
+    st.caption(f"Limits · {POSITION_LIMIT:.0%} per company · {SECTOR_LIMIT:.0%} per sector · "
+               f"Pause at {DRAWDOWN_LIMIT:.0%} drawdown. Estimates must be above 50% to qualify.")
+    st.table([
+        {
+            "Company": position.candidate.ticker,
+            "Sector": position.candidate.sector,
+            "Estimate": f"{position.candidate.probability:.1%}" if position.candidate.probability is not None else "Unavailable",
+            "Allocation": format_rupees(position.value),
+            "Weight": f"{position.value / portfolio.capital:.0%}",
+            "Reason": position.reason,
+        }
+        for position in portfolio.positions
+    ], alt="Allocation and reason for each company in the paper portfolio.")
+
+    st.subheader("Selloff stress test")
+    with st.form("paper_stress"):
+        sector = st.selectbox("Apply the selloff to", ["All sectors", *dict.fromkeys(c.sector for c in candidates)])
+        decline = st.slider("Price decline (%)", min_value=0, max_value=100, value=30, step=1)
+        submitted = st.form_submit_button("Run stress test", type="primary", key="run_paper_stress")
+    if submitted:
+        affected = None if sector == "All sectors" else sector
+        result = stress(portfolio, decline, sector=affected)
+        st.session_state["paper_stress_result"] = (mode, portfolio, sector, decline, result)
+
+    saved = st.session_state.get("paper_stress_result")
+    if saved is None or saved[:2] != (mode, portfolio):
+        return
+    _, _, tested_sector, tested_decline, result = saved
+    st.caption(f"Scenario · {tested_sector} down {tested_decline}% · Cash unchanged · No trading costs")
+    loss, equity, drawdown = st.columns(3)
+    loss.metric("Simulated loss", format_rupees(portfolio.capital - result.ending_equity))
+    equity.metric("Ending equity", format_rupees(result.ending_equity))
+    drawdown.metric("Drawdown from starting equity", f"{result.drawdown:.2%}")
+    changes = {position.candidate.ticker: change for position, change in result.changes}
+    st.table([
+        {"Company": position.candidate.ticker, "Contribution": format_rupees(changes.get(position.candidate.ticker, 0))}
+        for position in portfolio.positions
+    ], alt="Contribution of each company to the simulated portfolio loss.")
+    if result.paused:
+        next_allocation = allocate(candidates, capital=result.ending_equity, paused=True)
+        st.warning(f"New positions paused. The next simulated rebalance targets {format_rupees(next_allocation.cash)} in cash.")
+    else:
+        st.info(f"The {DRAWDOWN_LIMIT:.0%} drawdown threshold was not reached.")
 
 
 def main():

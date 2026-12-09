@@ -31,6 +31,12 @@ The estimate is `(wins + 1) / (complete windows + 2)` over up to five years of n
 
 Run `python judging_cli.py lock` after refreshing all three companies on the same completed session. The CLI refuses to replace an existing lock. At judging, run `python judging_cli.py score <locked-file> <revealed-file>`. The separate revealed JSON contains `session`, `benchmark` (`^NSEI`), `horizon_sessions` (20), `maturity_session` (the observed 20th trading close after the origin), and `outcomes` (one true or false outperformance result per locked symbol). The scorer validates the identifiers and waits until the supplied maturity date has closed. The judge provides the outcomes and the maturity date. No organizer outcome file is bundled.
 
+## Paper portfolio
+
+Open **Paper portfolio** on any real company. The portfolio evaluates the whole watchlist. In **Latest saved forecasts**, it allocates virtual cash to companies with a usable local close and a current probability above 50%. It caps exposure at 10% for each company and 25% for each sector. Stale or unavailable forecasts leave the corresponding money in cash.
+
+Choose **Sample selloff** to use three hypothetical estimates without depending on the local market feed. Select all sectors or one sector, enter a price decline, and click **Run stress test**. The result shows losses by company and from the starting equity. At 8% drawdown, the next simulated rebalance targets cash and blocks new positions. The stress test is a single-period scenario with no brokerage costs, cash interest, or real trades.
+
 ### Deploy on Streamlit Community Cloud
 
 Connect GitHub in [Streamlit Community Cloud](https://share.streamlit.io), then create an app with the following settings:
