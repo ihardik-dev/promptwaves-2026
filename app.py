@@ -12,7 +12,7 @@ import streamlit as st
 from debate_cli import replay_practice_debate, run_debate
 from desk import PRACTICE_COMPANIES, analyze
 from fact_check import fact_id, results_summary
-from market_cli import (
+from market_sources import (
     BENCHMARK,
     EQUITY,
     EXCHANGE_FILING_PAGE,
