@@ -7,7 +7,7 @@
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-The demo opens on Reliance Industries. Select **HDFC Bank** or **Tata Consultancy Services** to see their own dated filings, results, earnings-call transcripts and forecast tab. Reliance also shows its last verified matched trading date with NIFTY 50. The local forecast tab can show the dated closing price and share volume. The hosted view links to source documents and keeps Yahoo prices, volumes and derived results local.
+The demo opens on Reliance Industries. Select **HDFC Bank**, **Tata Consultancy Services**, **Bharti Airtel**, or **Hindustan Unilever** to see their own dated filings, results, earnings-call transcripts and forecast tab. Reliance also shows its last verified matched trading date with NIFTY 50. The local forecast tab can show the dated closing price and share volume. The hosted view links to source documents and keeps Yahoo prices, volumes and derived results local.
 
 The **Feed** tab links to RBI and MoSPI releases. Select **Refresh SEBI headlines** to read the regulator’s RSS feed. Headlines are leads for verification. Pasted social claims stay outside the evidence until a verifier can corroborate them. Reliance’s Market Shock tab checks the supported claims described below.
 
@@ -23,13 +23,13 @@ Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for p
 
 ## Watchlist forecasts and judging
 
-Run `python forecast_cli.py --company all` in the project environment and open the **Forecast** tab in the local dashboard. Pass `RELIANCE`, `HDFCBANK` or `TCS` instead of `all` to refresh one company. A stale feed can supply an older dated observation. The dashboard suppresses the current estimate when that observation is stale. Reports live under the Git-ignored `.promptwaves/` directory.
+Run `python forecast_cli.py --company all` in the project environment and open the **Forecast** tab in the local dashboard. Pass a watchlist symbol such as `BHARTIARTL` or `HINDUNILVR` instead of `all` to refresh one company. A stale feed can supply an older dated observation. The dashboard suppresses the current estimate when that observation is stale. Reports live under the Git-ignored `.promptwaves/` directory.
 
 The event is the company’s closing-price return exceeding the NIFTY 50 price index return from the forecast close to the close 20 trading sessions later. Both use Yahoo Close without dividend adjustment. The verifier aligns sessions and skips windows with a missing close on either side. Its historical session list comes from the union of the two feeds, so simultaneous omissions are not detectable there. The current forecast needs both prices on the latest expected close in the verified December 2026 NSE calendar.
 
 The estimate is `(wins + 1) / (complete windows + 2)` over up to five years of non-overlapping return windows. The last 12 complete windows form a chronological evaluation. Each forecast uses outcomes that have matured by its start, including earlier evaluation windows after their endpoints close. The Brier score is the mean squared difference between the probability and the observed win indicator. A 50% forecast scores 0.25. The report and its Yahoo-derived outputs stay local while public-use permission remains unresolved.
 
-Run `python judging_cli.py lock` after refreshing all three companies on the same completed session. The CLI refuses to replace an existing lock. At judging, run `python judging_cli.py score <locked-file> <revealed-file>`. The separate revealed JSON contains `session`, `benchmark` (`^NSEI`), `horizon_sessions` (20), `maturity_session` (the observed 20th trading close after the origin), and `outcomes` (one true or false outperformance result per locked symbol). The scorer validates the identifiers and waits until the supplied maturity date has closed. The judge provides the outcomes and the maturity date. No organizer outcome file is bundled.
+Run `python judging_cli.py lock` after refreshing the full watchlist on the same completed session. The CLI refuses to replace an existing lock. At judging, run `python judging_cli.py score <locked-file> <revealed-file>`. The separate revealed JSON contains `session`, `benchmark` (`^NSEI`), `horizon_sessions` (20), `maturity_session` (the observed 20th trading close after the origin), and `outcomes` (one true or false outperformance result per locked symbol). The scorer validates the identifiers and waits until the supplied maturity date has closed. The judge provides the outcomes and the maturity date. No organizer outcome file is bundled.
 
 ## Paper portfolio
 

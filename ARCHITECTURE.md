@@ -14,7 +14,7 @@
 
 ## Existing prototype and migration
 
-**Watchlist coverage target.** Start with Reliance, HDFC Bank and TCS across diversified businesses, banking and IT services. Grow toward roughly 50 NSE issuers once each has a validated symbol, sector, price and volume history, and a dated register of filings, results and transcripts. Track three input channels as of a cutoff T: company evidence, macro releases, and headlines or social claims. A headline or planted rumour can trigger verification. Only sourced facts enter the thesis.
+**Watchlist coverage target.** The watchlist includes Reliance, HDFC Bank, TCS, Bharti Airtel and Hindustan Unilever across diversified businesses, banking, IT services, telecom and consumer staples. Grow toward roughly 50 NSE issuers once each has a validated symbol, sector, price and volume history, and a dated register of filings, results and transcripts. Track three input channels as of a cutoff T: company evidence, macro releases, and headlines or social claims. A headline or planted rumour can trigger verification. Only sourced facts enter the thesis.
 
 **Scoring.** Lock each 20-session forecast and its available sources at T. Keep the later, judge-supplied outcomes in a separate input for scoring, normally 4–8 weeks after T. The current local lock prevents the CLI from overwriting a committed session. It does not act as an organizer-hosted seal. The revised handbook permits live and historical data and does not supply a sealed outcome dataset.
 

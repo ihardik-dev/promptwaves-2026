@@ -28,6 +28,8 @@ class Company:
 
 HDFC = "https://www.hdfc.bank.in/content/dam/hdfcbankpws/in/en/pdf"
 TCS = "https://www.tcs.com"
+AIRTEL_Q2 = "https://assets.airtel.in/static-assets/cms/investor/docs/quarterly_results/2026-27/Q2"
+HUL = "https://www.hul.co.in"
 COMPANIES = {
     "RELIANCE": Company(EQUITY, "Diversified", (
         Evidence("Q2 FY27 results", EXCHANGE_FILING_PAGE, FILING_DATE),
@@ -49,6 +51,23 @@ COMPANIES = {
                  date(2026, 10, 8), "Consolidated revenue grew year over year in US dollars. Currency-neutral growth helps assess the underlying operating trend."),
         Evidence("Earnings-call transcript", TCS + "/content/dam/tcs/investor-relations/financial-statements/2026-27/q2/Management%20Commentary/Transcript%20of%20the%20Q2%202026-27%20Earnings%20Conference%20Call%20held%20on%20Oct%208%2C%202026.pdf#page=3",
                  date(2026, 10, 14), "Management said discretionary programs still faced scrutiny. Watch whether signed deals convert to revenue."),
+    )),
+    "BHARTIARTL": Company(Instrument("BHARTIARTL.NS", "Bharti Airtel", "INR"), "Telecom", (
+        Evidence("Q2 FY27 audited financial filing", AIRTEL_Q2 + "/Published-Results.pdf#page=1",
+                 date(2026, 11, 5)),
+        Evidence("Q2 FY27 results release", AIRTEL_Q2 + "/Press-Release.pdf#page=2",
+                 date(2026, 11, 5), "Consolidated revenue rose year over year. Airtel also reported higher average revenue per mobile user in India."),
+        Evidence("Earnings-call transcript", AIRTEL_Q2 + "/Earnings-Call-Transcript-12112026.pdf#page=2",
+                 date(2026, 11, 12)),
+    )),
+    "HINDUNILVR": Company(Instrument("HINDUNILVR.NS", "Hindustan Unilever", "INR"), "Consumer staples", (
+        Evidence("Q2 FY27 outcome of board meeting",
+                 HUL + "/files/outcome-of-board-meeting-press-release-and-investor-presentation-28102026.pdf#page=1",
+                 date(2026, 10, 28)),
+        Evidence("Q2 FY27 results release", HUL + "/news/press-releases/2026/results-for-the-quarter-ended-30th-september-2026/",
+                 date(2026, 10, 28), "Underlying sales grew while reported profit after tax was flat. The company attributed the flat comparison to a one-off tax gain in the prior year."),
+        Evidence("Earnings-call transcript", HUL + "/files/transcript-of-earnings-call-28102026.pdf#page=2",
+                 date(2026, 11, 4)),
     )),
 }
 TICKERS = {company.instrument.symbol: ticker for ticker, company in COMPANIES.items()}

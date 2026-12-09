@@ -137,4 +137,4 @@ def stress(portfolio, decline_pct, *, sector=None):
 
 def sample_candidates():
     sample = {"RELIANCE": 0.62, "HDFCBANK": 0.60, "TCS": 0.57}
-    return tuple(Candidate(ticker, company.sector, sample[ticker]) for ticker, company in COMPANIES.items())
+    return tuple(Candidate(ticker, COMPANIES[ticker].sector, estimate) for ticker, estimate in sample.items())
