@@ -27,6 +27,7 @@ from market_sources import (
 from practice_shock import correction_document, review_feed, sample_rumour
 from reliance_debate import SIGNALS, run_reliance_debate
 from reliance_shock import EXAMPLE, RUMOUR, review_reliance_shock, shock_thesis
+from shock_announcements import RATE_EXAMPLE, TAX_EXAMPLE
 
 
 STYLE = Path(__file__).with_name("frontend.css")
@@ -329,12 +330,14 @@ def load_reliance_debate(now):
 
 def render_reliance_shock(now):
     st.header("Review a Reliance market shock")
-    st.caption("Paste a claim or a short document. Put each repayment claim on its own line with the ISIN and date (YYYY-MM-DD).")
+    st.caption("Paste a claim or a short document. Use one dated claim per line. "
+               "The examples show the supported formats for repayments, repo-rate changes, and the GST disclosure.")
     with st.container(horizontal=True):
-        st.button("Load genuine announcement", on_click=st.session_state.__setitem__,
-                  args=("reliance_shock_item", EXAMPLE))
-        st.button("Load simulated rumour", on_click=st.session_state.__setitem__,
-                  args=("reliance_shock_item", RUMOUR))
+        for label, example in (
+            ("Repayment", EXAMPLE), ("Simulated rumour", RUMOUR), ("RBI rate hike", RATE_EXAMPLE),
+            ("GST disclosure", TAX_EXAMPLE),
+        ):
+            st.button(label, on_click=st.session_state.__setitem__, args=("reliance_shock_item", example))
     with st.form("reliance_shock"):
         item = st.text_area("Feed item", key="reliance_shock_item", max_chars=2_000)
         submitted = st.form_submit_button("Verify and rerun", type="primary", key="review_reliance_shock")
@@ -346,7 +349,7 @@ def render_reliance_shock(now):
             st.warning("A verified Reliance baseline is required to rerun the analysis.")
             return
         try:
-            with st.spinner("Checking Reliance’s official notices…"):
+            with st.spinner("Checking official documents…"):
                 outcomes = review_reliance_shock(item, now)
         except ValueError as exc:
             st.warning(str(exc))
@@ -360,7 +363,7 @@ def render_reliance_shock(now):
     for outcome in outcomes:
         status = {
             "accepted": "Accepted",
-            "contradicted": "Excluded · Contradicted by issuer",
+            "contradicted": "Excluded · Contradicted by source",
             "unverified": "Excluded · Unverified",
             "excluded": "Excluded · Unverified or unsupported text",
         }[outcome.status]
@@ -371,8 +374,8 @@ def render_reliance_shock(now):
         st.text(outcome.text)
         if outcome.source_url:
             date_label = f" · {outcome.day:%d %b %Y}" if outcome.day else ""
-            label = "Candidate issuer notice" if outcome.status == "unverified" else "Issuer payment confirmation"
-            st.caption(f"[{label} · PDF page 1{date_label}]({outcome.source_url})")
+            label = "Candidate official source" if outcome.status == "unverified" else outcome.locator
+            st.caption(f"[{label}{date_label}]({outcome.source_url})")
 
     updated = shock_thesis(baseline, outcomes)
     before, after = st.columns(2)
@@ -385,7 +388,7 @@ def render_reliance_shock(now):
         if updated == baseline:
             st.caption("The review added no verified evidence to the thesis.")
         else:
-            st.caption("The new evidence changes the liquidity discussion. The 20-session forecast uses price history and stays fixed.")
+            st.caption("The new evidence changes the research thesis. The 20-session forecast uses price history and stays fixed.")
 
 
 def render_reliance_forecast(now):

@@ -12,6 +12,7 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from market_sources import IST
+from shock_announcements import ANNOUNCEMENTS, review_announcement
 
 
 ISSUER = "https://www.ril.com"
@@ -33,7 +34,7 @@ PDF_PATH = re.compile(r"/sites/default/files/\d{4}-\d{2}/[\w-]+\.pdf", re.ASCII)
 class IssuerOnly(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         target = urlsplit(newurl)
-        if target.scheme != "https" or target.netloc != "www.ril.com":
+        if target.scheme != "https" or target.netloc != urlsplit(req.full_url).netloc:
             raise OSError("The official source redirected outside the issuer site.")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -78,7 +79,8 @@ class ReviewedClaim:
     reason: str
     source_url: str | None = None
     day: date | None = None
-    isin: str | None = None
+    kind: str | None = None
+    locator: str = "Issuer payment confirmation · PDF page 1"
 
 
 def confirms_repayment(content, day, isin):
@@ -101,21 +103,26 @@ def review_reliance_shock(item, as_of, *, fetch=fetch_notice_source):
     if not item.strip() or len(item) > 2_000 or len(item.splitlines()) > 20:
         raise ValueError("Enter a feed item with up to 2,000 characters and 20 lines.")
     lines = [line.strip() for line in item.splitlines() if line.strip()]
-    matches = [CLAIM.fullmatch(line) for line in lines]
-    if sum(match is not None for match in matches) > 3:
-        raise ValueError("Review up to three repayment claims at a time.")
+    matches = [
+        next(((kind, match) for kind, pattern in ANNOUNCEMENTS.items() if (match := pattern.fullmatch(line))),
+             ("repayment", CLAIM.fullmatch(line)))
+        for line in lines
+    ]
+    if sum(match is not None for _, match in matches) > 3:
+        raise ValueError("Review up to three supported claims at a time.")
 
     registry = RepaymentNotices()
     registry_available = True
-    if any(matches):
+    if any(kind == "repayment" and match for kind, match in matches):
         try:
             registry.feed(fetch(NOTICES).decode("utf-8"))
             registry.close()
         except (OSError, ValueError):
             registry_available = False
     checked = {}
+    announcement_cache = {}
     outcomes = []
-    for line, match in zip(lines, matches):
+    for line, (kind, match) in zip(lines, matches):
         if not match:
             outcomes.append(ReviewedClaim(
                 line, "excluded",
@@ -123,16 +130,20 @@ def review_reliance_shock(item, as_of, *, fetch=fetch_notice_source):
             ))
             continue
         try:
-            day = date.fromisoformat(match[3])
+            day = date.fromisoformat(match.groups()[-1])
         except ValueError:
             outcomes.append(ReviewedClaim(line, "excluded", "Invalid date."))
+            continue
+        if day > as_of.astimezone(IST).date():
+            outcomes.append(ReviewedClaim(line, "excluded", "The claim is dated after this review."))
+            continue
+        if kind != "repayment":
+            result = review_announcement(kind, match, day, fetch, announcement_cache)
+            outcomes.append(ReviewedClaim(line, **result))
             continue
         isin = match[2].upper()
         key = day, isin
         urls = registry.links.get(key, ())
-        if day > as_of.astimezone(IST).date():
-            outcomes.append(ReviewedClaim(line, "excluded", "The claim is dated after this review."))
-            continue
         if not registry_available or len(urls) != 1:
             reason = (
                 "No unique matching repayment notice was found in the issuer’s current notices."
@@ -153,19 +164,21 @@ def review_reliance_shock(item, as_of, *, fetch=fetch_notice_source):
         elif match[1].lower() == "repaid":
             outcomes.append(ReviewedClaim(
                 line, "accepted", "The issuer confirms payment to the holders of this commercial paper.",
-                url + "#page=1", day, isin,
+                url + "#page=1", day, "repayment",
             ))
         else:
             outcomes.append(ReviewedClaim(
-                line, "contradicted", "The issuer reports that it made this payment.", url + "#page=1", day, isin,
+                line, "contradicted", "The issuer reports that it made this payment.", url + "#page=1", day, "repayment",
             ))
     return outcomes
 
 
 def shock_thesis(baseline, outcomes):
-    if not any(outcome.status == "accepted" for outcome in outcomes):
-        return baseline
-    return (
-        baseline + " The confirmed payment adds evidence about this short-term obligation. "
-        "The next risk check is whether operating earnings can cover ongoing financing costs."
-    )
+    accepted = {outcome.kind for outcome in outcomes if outcome.status == "accepted"}
+    effects = {
+        "repayment": "The confirmed payment adds evidence about this short-term obligation.",
+        "repo_hike": "Higher policy rates put more emphasis on refinancing risk. Check how much Reliance debt floats or matures soon before estimating extra interest expense.",
+        "repo_cut": "Lower policy rates could ease refinancing costs. Check debt terms and repricing dates before estimating the effect.",
+        "gst_penalty": "The disclosed GST penalty adds a tax dispute to monitor. The appeal and its outcome matter for assessing the eventual cost.",
+    }
+    return " ".join([baseline, *(impact for kind, impact in effects.items() if kind in accepted)])
