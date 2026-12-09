@@ -14,6 +14,10 @@
 
 ## Existing prototype and migration
 
+**Watchlist coverage target.** Start with Reliance, HDFC Bank and TCS across diversified businesses, banking and IT services. Grow toward roughly 50 NSE issuers once each has a validated symbol, sector, price and volume history, and a dated register of filings, results and transcripts. Track three input channels as of a cutoff T: company evidence, macro releases, and headlines or social claims. A headline or planted rumour can trigger verification. Only sourced facts enter the thesis.
+
+**Scoring.** Lock each 20-session forecast and its available sources at T. Keep the later, judge-supplied outcomes in a separate input for scoring, normally 4–8 weeks after T. The current local lock prevents the CLI from overwriting a committed session. It does not act as an organizer-hosted seal. The revised handbook permits live and historical data and does not supply a sealed outcome dataset.
+
 **Milestone 1 status, December 9, 2026.** The local `market_cli.py` run verified a shared RELIANCE.NS and NIFTY 50 session plus an exact passage from Reliance's Q2 FY27 issuer filing. See the README for setup and source terms. Yahoo prices and the RIL excerpt are local inputs. A source cleared for public display remains an open deployment decision.
 
 The current CLI in `desk.py` handles two fictional companies from `data/practice/documents.json`. It extracts narrow year-over-year phrases, links them to character spans, filters by company and day, returns a neutral practice probability and treats all pasted text as unverified. The three cases in `tests/test_desk.py` cover citations, company/time isolation and rumour containment. Keep these as offline regression cases. They do not demonstrate live ingestion, a debate, calibrated probabilities or complete shock handling.

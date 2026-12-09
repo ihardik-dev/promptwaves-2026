@@ -35,23 +35,28 @@ FILING_LIMIT = 5_000_000
 
 
 def fetch_history(symbol, timeout, *, period="1mo"):
+    return {day: close for day, (close, _) in fetch_daily_bars(symbol, timeout, period=period).items()}
+
+
+def fetch_daily_bars(symbol, timeout, *, period="1mo", start=None, end=None):
     import yfinance
 
     yfinance.config.debug.hide_exceptions = False
-    history = yfinance.Ticker(symbol).history(
-        period=period, interval="1d", auto_adjust=False, timeout=timeout,
-    )
-    closes = {}
+    span = {"start": start, "end": end} if start is not None else {"period": period}
+    history = yfinance.Ticker(symbol).history(interval="1d", auto_adjust=False, timeout=timeout, **span)
+    bars = {}
+    volumes = history.get("Volume", {})
     for timestamp, raw_close in history.get("Close", {}).items():
         if timestamp.tzinfo is None:
             raise ValueError("Yahoo daily timestamps have no exchange time zone.")
         session = timestamp.tz_convert(IST).date()
         price = float(raw_close)
         if isfinite(price) and price > 0:
-            if session in closes:
+            if session in bars:
                 raise ValueError("Yahoo daily prices contain duplicate sessions.")
-            closes[session] = price
-    return closes
+            volume = float(volumes.get(timestamp, float("nan")))
+            bars[session] = price, int(volume) if isfinite(volume) and volume > 0 else None
+    return bars
 
 
 def fetch_filing(timeout):

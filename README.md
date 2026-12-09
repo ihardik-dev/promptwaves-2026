@@ -7,7 +7,9 @@
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-The demo opens on Reliance Industries. It shows the last locally verified trading date for Reliance and NIFTY 50, the freshness of those observations, links to both price histories, and the exact PDF page for the filing evidence. The hosted view uses a saved source check. It compares its dates against the current NSE session and keeps raw quotes and filing text in the local CLI.
+The demo opens on Reliance Industries. Select **HDFC Bank** or **Tata Consultancy Services** to see their own dated filings, results, earnings-call transcripts and forecast tab. Reliance also shows its last verified matched trading date with NIFTY 50. The local forecast tab can show the dated closing price and share volume. The hosted view links to source documents and keeps Yahoo prices, volumes and derived results local.
+
+The **Feed** tab links to RBI and MoSPI releases. Select **Refresh SEBI headlines** to read the regulator’s RSS feed. Headlines are leads for verification. Pasted social claims stay outside the evidence until a verifier can corroborate them. Reliance’s Market Shock tab checks the supported claims described below.
 
 Open **Analyst debate** for three rules-based perspectives on Reliance's Q2 FY27 filing. The analysts weigh revenue, financing costs and oil and gas earnings, then respond to one another before the judge gives a thesis. The public review uses locally verified directions and page links. It requires no model key.
 
@@ -19,13 +21,15 @@ Use the company selector to try the five fictional companies A17, B04, C12, D28,
 
 Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for practice companies. The A17 baseline includes a recorded debate. Fictional filing evidence and feed review work without a key for all five.
 
-## Reliance forecast
+## Watchlist forecasts and judging
 
-Run `python forecast_cli.py` in the project environment and open the **Forecast** tab in the local dashboard. The command saves a local evidence report under the Git-ignored `.promptwaves/` directory. The hosted dashboard explains the method and displays an unavailable state without that report.
+Run `python forecast_cli.py --company all` in the project environment and open the **Forecast** tab in the local dashboard. Pass `RELIANCE`, `HDFCBANK` or `TCS` instead of `all` to refresh one company. A stale feed can supply an older dated observation. The dashboard suppresses the current estimate when that observation is stale. Reports live under the Git-ignored `.promptwaves/` directory.
 
-The event is Reliance's closing-price return exceeding the NIFTY 50 price index return from the forecast close to the close 20 trading sessions later. Both use Yahoo Close without dividend adjustment. The verifier aligns sessions and skips windows with a missing close on either side. Its historical session list comes from the union of the two feeds, so simultaneous omissions are not detectable there. The current forecast needs both prices on the latest expected close in the verified December 2026 NSE calendar.
+The event is the company’s closing-price return exceeding the NIFTY 50 price index return from the forecast close to the close 20 trading sessions later. Both use Yahoo Close without dividend adjustment. The verifier aligns sessions and skips windows with a missing close on either side. Its historical session list comes from the union of the two feeds, so simultaneous omissions are not detectable there. The current forecast needs both prices on the latest expected close in the verified December 2026 NSE calendar.
 
 The estimate is `(wins + 1) / (complete windows + 2)` over up to five years of non-overlapping return windows. The last 12 complete windows form a chronological evaluation. Each forecast uses outcomes that have matured by its start, including earlier evaluation windows after their endpoints close. The Brier score is the mean squared difference between the probability and the observed win indicator. A 50% forecast scores 0.25. The report and its Yahoo-derived outputs stay local while public-use permission remains unresolved.
+
+Run `python judging_cli.py lock` after refreshing all three companies on the same completed session. The CLI refuses to replace an existing lock. At judging, run `python judging_cli.py score <locked-file> <revealed-file>`. The separate revealed JSON contains `session`, `benchmark` (`^NSEI`), `horizon_sessions` (20), `maturity_session` (the observed 20th trading close after the origin), and `outcomes` (one true or false outperformance result per locked symbol). The scorer validates the identifiers and waits until the supplied maturity date has closed. The judge provides the outcomes and the maturity date. No organizer outcome file is bundled.
 
 ### Deploy on Streamlit Community Cloud
 

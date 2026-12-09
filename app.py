@@ -10,9 +10,10 @@ from urllib.error import HTTPError, URLError
 import streamlit as st
 
 from debate_cli import replay_practice_debate, run_debate
+from company_sources import COMPANIES, MACRO, TICKERS, local_forecast_path
 from desk import PRACTICE_COMPANIES, analyze
 from fact_check import fact_id, results_summary
-from forecast_cli import HORIZON, LOCAL_REPORT, METHOD
+from forecast_cli import HORIZON, METHOD
 from market_sources import (
     BENCHMARK,
     EQUITY,
@@ -27,6 +28,7 @@ from market_sources import (
 from practice_shock import correction_document, review_feed, sample_rumour
 from reliance_debate import SIGNALS, run_reliance_debate
 from reliance_shock import EXAMPLE, RUMOUR, review_reliance_shock, shock_thesis
+from research_feed import FEED_URL, fetch_regulatory_feed
 from shock_announcements import RATE_EXAMPLE, TAX_EXAMPLE
 
 
@@ -34,7 +36,7 @@ STYLE = Path(__file__).with_name("frontend.css")
 RELIANCE_CHECK = Path(__file__).parent / "data" / "reliance_check.json"
 RELIANCE_DEBATE_CHECK = RELIANCE_CHECK.with_name("reliance_debate_check.json")
 COMPANY_LABELS = {
-    EQUITY.symbol: "Reliance Industries · NSE",
+    **{company.instrument.symbol: f"{company.instrument.name} · {company.sector}" for company in COMPANIES.values()},
     **{symbol: f"{symbol} · {sector}" for symbol, sector in PRACTICE_COMPANIES.items()},
 }
 SESSION_LABELS = {
@@ -231,15 +233,18 @@ def render_shock(company, scenarios):
 def render_reliance(now):
     st.title("Reliance Industries")
     st.caption("NSE · RELIANCE · Benchmark NIFTY 50")
-    evidence, debate, forecast, shock = st.tabs(["Evidence", "Analyst debate", "Forecast", "Market shock"])
+    evidence, debate, forecast, shock, feed = st.tabs(["Evidence", "Analyst debate", "Forecast", "Market shock", "Feed"])
     with evidence:
         render_reliance_evidence(now)
+        render_company_evidence(COMPANIES["RELIANCE"].evidence[1:], now)
     with debate:
         render_reliance_debate(now)
     with forecast:
-        render_reliance_forecast(now)
+        render_company_forecast("RELIANCE", now)
     with shock:
         render_reliance_shock(now)
+    with feed:
+        render_research_feed("RELIANCE", now)
 
 
 def render_reliance_evidence(now):
@@ -391,19 +396,21 @@ def render_reliance_shock(now):
             st.caption("The new evidence changes the research thesis. The 20-session forecast uses price history and stays fixed.")
 
 
-def render_reliance_forecast(now):
-    st.header(f"Will Reliance beat NIFTY 50 over the next {HORIZON} trading sessions?")
-    st.markdown("The estimate uses how often Reliance’s price return beat NIFTY 50 across past "
-                f"{HORIZON}-session windows. Returns exclude dividends. The filing debate gives additional context.")
-    st.caption(f"[Reliance price history]({EQUITY.source_url}) · [NIFTY 50 price history]({BENCHMARK.source_url})")
+def render_company_forecast(ticker, now):
+    instrument = COMPANIES[ticker].instrument
+    st.header(f"Will {instrument.name} beat NIFTY 50 over the next {HORIZON} trading sessions?")
+    st.markdown(f"The estimate uses how often the company’s price return beat NIFTY 50 across past "
+                f"{HORIZON}-session windows. Returns exclude dividends.")
+    st.caption(f"[Company price and volume history]({instrument.source_url}) · [NIFTY 50 price history]({BENCHMARK.source_url})")
     try:
-        report = json.loads(LOCAL_REPORT.read_text(encoding="utf-8"))
+        report = json.loads(local_forecast_path(ticker).read_text(encoding="utf-8"))
         session = date.fromisoformat(report["session"])
         estimate = report["probability"]
         holdout = report["holdout"]
         brier = holdout["brier_score"]
         neutral = holdout["neutral_brier_score"]
-        if report["method"] != METHOD or not 0 <= estimate <= 1:
+        source_ticker = report.get("ticker", "RELIANCE")
+        if source_ticker != ticker or report["method"] != METHOD or not 0 <= estimate <= 1:
             raise ValueError("Regenerate the forecast with the current method.")
     except FileNotFoundError:
         st.info("Forecast unavailable here. The estimate and backtest are available in the local research desk.")
@@ -413,6 +420,9 @@ def render_reliance_forecast(now):
         return
 
     status = session_freshness(session, latest_expected_session(now))
+    if "close" in report:
+        volume = f"{report['volume']:,} shares" if report["volume"] is not None else "Unavailable"
+        st.caption(f"Local observation · {session:%d %b %Y} · ₹{report['close']:,.2f} close · {volume} volume")
     if status != "latest_expected_close":
         st.warning(f"Forecast unavailable · {SESSION_LABELS[status]}. Last forecast session was {session:%d %b %Y}.")
         return
@@ -420,7 +430,7 @@ def render_reliance_forecast(now):
     st.metric("Estimated chance of outperformance", f"{estimate:.1%}")
     st.markdown(f"**Forecast date** · {session:%d %b %Y} close. "
                 f"Score it at the close of the {HORIZON}th NSE trading session after that date.")
-    st.caption(f"Reliance outperformed in {report['historical_wins']} of {report['historical_windows']} "
+    st.caption(f"The company outperformed in {report['historical_wins']} of {report['historical_windows']} "
                "complete historical windows. The estimate adds one win and one loss to smooth that frequency.")
     st.subheader("How it did on later dates")
     st.markdown(f"The backtest scored **{holdout['predictions']} forecasts** from "
@@ -429,6 +439,64 @@ def render_reliance_forecast(now):
     if brier >= neutral:
         st.info("The historical-frequency method did not beat the flat 50% baseline in this backtest.")
     st.caption("A small backtest gives limited evidence about how well the estimate will work in future markets.")
+
+
+def render_company_evidence(documents, now):
+    st.subheader("Issuer sources")
+    for document in documents:
+        if document.visible(now):
+            with st.container(border=True):
+                st.markdown(f"**{document.title}**")
+                st.caption(f"Published {document.published:%d %b %Y}")
+                if document.finding:
+                    st.markdown(document.finding)
+                st.link_button(f"Open {document.title.lower()}", document.url)
+
+
+def render_research_feed(ticker, now):
+    st.subheader("Macro events")
+    for event in MACRO:
+        if event.visible(now):
+            st.markdown(f"**{event.published:%d %b %Y} · {event.title}**")
+            st.markdown(event.finding)
+            st.link_button(f"Open {event.title}", event.url)
+
+    st.subheader("Regulatory news")
+    if st.button("Refresh SEBI headlines", key=f"rss_{ticker}"):
+        with st.spinner("Reading SEBI’s RSS feed…"):
+            try:
+                st.session_state["regulatory_feed"] = fetch_regulatory_feed(now)
+            except (OSError, ValueError, SyntaxError):
+                st.session_state["regulatory_feed"] = None
+    entries = st.session_state.get("regulatory_feed")
+    if entries:
+        for day, title, url in entries:
+            st.text(f"{day:%d %b} · {title}")
+            st.link_button("Open SEBI item", url)
+    elif "regulatory_feed" in st.session_state:
+        st.info("Feed unavailable or no dated items at this cutoff.")
+    st.caption(f"[SEBI RSS]({FEED_URL}) · Headlines stay outside the thesis until the underlying evidence is checked.")
+
+    if ticker != "RELIANCE":
+        st.subheader("News or social claim")
+        with st.form(f"unverified_feed_{ticker}"):
+            st.text_area("Paste a headline or post", max_chars=2_000,
+                         placeholder="Example: A post claims this share is guaranteed to rise.")
+            if st.form_submit_button("Review claim"):
+                st.warning("Unverified. This feed item did not enter the company evidence or forecast.")
+
+
+def render_watchlist_company(ticker, now):
+    company = COMPANIES[ticker]
+    st.title(company.instrument.name)
+    st.caption(f"NSE · {ticker} · {company.sector} · Benchmark NIFTY 50")
+    evidence, forecast, feed = st.tabs(["Evidence", "Forecast", "Feed"])
+    with evidence:
+        render_company_evidence(company.evidence, now)
+    with forecast:
+        render_company_forecast(ticker, now)
+    with feed:
+        render_research_feed(ticker, now)
 
 
 def main():
@@ -441,6 +509,10 @@ def main():
         with brand:
             render_brand("Real company")
         render_reliance(datetime.now(IST))
+    elif company in TICKERS:
+        with brand:
+            render_brand("Real company")
+        render_watchlist_company(TICKERS[company], datetime.now(IST))
     else:
         with brand:
             render_brand("Fictional practice data")
