@@ -8,12 +8,14 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 
 from debate_cli import replay_practice_debate, run_debate
 from company_sources import COMPANIES, MACRO, TICKERS, local_forecast_path
 from desk import PRACTICE_COMPANIES, analyze
 from fact_check import fact_id, results_summary
 from forecast_cli import HORIZON, METHOD
+from live_reliance_debate import RESPONDS_TO, run_live_debate
 from market_sources import (
     BENCHMARK,
     EQUITY,
@@ -32,6 +34,7 @@ from paper_portfolio import (
 from peer_debate import DEBATES
 from peer_shock import EVENTS, peer_shock_thesis, review_peer_shock
 from reliance_debate import SIGNALS, run_reliance_debate
+from reliance_research import ANNOUNCEMENT_FEED, prior_reliance_findings, refresh_reliance
 from reliance_shock import EXAMPLE, RUMOUR, review_reliance_shock, shock_thesis
 from research_feed import FEED_URL, fetch_regulatory_feed
 from shock_announcements import RATE_EXAMPLE, TAX_EXAMPLE
@@ -241,6 +244,7 @@ def render_reliance(now):
     st.caption("NSE · RELIANCE · Benchmark NIFTY 50")
     evidence, debate, forecast, shock, portfolio, feed = st.tabs(RESEARCH_TABS)
     with evidence:
+        render_reliance_refresh(now)
         render_reliance_evidence(now)
         render_company_evidence(COMPANIES["RELIANCE"].evidence[1:], now)
     with debate:
@@ -307,6 +311,8 @@ def render_reliance_evidence(now):
 
 
 def render_reliance_debate(now):
+    if render_live_reliance_debate(now):
+        return
     try:
         debate = load_reliance_debate(now)
     except (OSError, ValueError, TypeError, KeyError):
@@ -334,6 +340,127 @@ def render_reliance_debate(now):
         st.markdown(f"**Strongest objection** · {debate['strongest_objection']}")
         st.markdown(f"**What would change the view** · {debate['revision_trigger']}")
         st.caption("EBITDA measures earnings before interest, taxes, depreciation and amortization.")
+
+
+def render_reliance_refresh(now):
+    st.header("Latest Reliance filing")
+    st.caption(f"[Official announcement feed]({ANNOUNCEMENT_FEED})")
+    if st.button("Refresh evidence", key="refresh_reliance_evidence", type="primary"):
+        current = st.session_state.get("reliance_research")
+        try:
+            with st.spinner("Checking the issuer’s announcement feed…"):
+                refreshed = refresh_reliance(now)
+        except (OSError, ValueError):
+            st.session_state["reliance_research_status"] = ("warning", "The issuer feed could not be checked. Showing available evidence below.")
+        else:
+            st.session_state["reliance_research_last_check"] = refreshed
+            if refreshed.warning:
+                status = "warning", refreshed.warning
+            elif refreshed.filing is None or (
+                current and refreshed.filing == current.filing and refreshed.digest == current.digest
+            ):
+                status = "info", "No new filing since the last verified evidence."
+            elif current and refreshed.filing.published < current.filing.published:
+                status = "warning", "The feed returned an older filing. Showing the last verified evidence."
+            else:
+                st.session_state["reliance_research"] = refreshed
+                status = "success", "Verified a new filing. Open Analyst debate to run the analysis."
+            st.session_state["reliance_research_status"] = status
+
+    status = st.session_state.get("reliance_research_status")
+    if status:
+        level, message = status
+        {"warning": st.warning, "info": st.info, "success": st.success}[level](message)
+    last = st.session_state.get("reliance_research_last_check")
+    if last:
+        st.caption(f"Last source check · {last.checked_at:%d %b %Y at %H:%M} IST")
+        if last.warning and last.filing:
+            st.text(f"{last.filing.published:%d %b %Y} · {last.filing.title}")
+            st.link_button("Open latest filing", last.filing.url)
+    current = st.session_state.get("reliance_research")
+    if current:
+        st.subheader("Latest verified findings")
+        st.text(current.filing.title)
+        st.caption(f"Published {current.filing.published:%d %b %Y} · Verified {current.checked_at:%d %b %Y at %H:%M} IST")
+        for fact in current.findings:
+            st.markdown(fact.statement)
+            render_research_citation(fact)
+
+
+def render_research_citation(finding):
+    st.caption(f"[{finding.citation}]({finding.url})")
+
+
+def research_gemini_key():
+    key = os.getenv("GEMINI_API_KEY", "").strip()
+    if key:
+        return key
+    try:
+        return str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+    except StreamlitSecretNotFoundError:
+        return ""
+
+
+def render_live_reliance_debate(now):
+    current = st.session_state.get("reliance_research")
+    if not current:
+        return False
+    st.caption(f"Fresh research input · Filing dated {current.filing.published:%d %b %Y}")
+    key = research_gemini_key()
+    if not key:
+        st.info("The new findings are ready. A server-side Gemini key is needed for a fresh debate. The dated baseline appears below.")
+        return False
+    snapshot_id = current.filing.url, current.digest
+    saved = st.session_state.get("live_reliance_debate")
+    if (saved is None or saved[0] != snapshot_id) and st.button("Run live analyst debate", key="run_live_reliance"):
+        progress = st.empty()
+        try:
+            load_reliance_debate(now)
+            with st.spinner("Running the analyst roles and judge…"):
+                debate = run_live_debate(key, prior_reliance_findings(), current.findings, progress=progress.caption)
+        except HTTPError as exc:
+            st.error(f"Gemini request failed (HTTP {exc.code}). The dated baseline appears below.")
+        except (OSError, ValueError, TypeError, KeyError):
+            st.error("Live debate could not be completed or verified. The dated baseline appears below.")
+        else:
+            saved = snapshot_id, debate
+            st.session_state["live_reliance_debate"] = saved
+        finally:
+            progress.empty()
+    if not saved or saved[0] != snapshot_id:
+        return False
+
+    _, debate = saved
+    ledger = debate["evidence"]
+    st.caption(f"Live Gemini debate · {debate['model']} · Facts verified by the desk")
+    for role, opening in debate["openings"].items():
+        reply = debate["replies"][role]
+        with st.expander(f"{role.title()} analyst", expanded=True):
+            fact = ledger[opening["evidence_id"]]
+            st.markdown(f"**Opening · {opening['stance'].capitalize()}**")
+            st.markdown(fact.statement)
+            render_research_citation(fact)
+            st.text(opening["question"])
+            response = ledger[reply["evidence_id"]]
+            st.markdown(f"**Reply to {RESPONDS_TO[role]} · {reply['reply'].capitalize()}**")
+            st.markdown(response.statement)
+            render_research_citation(response)
+            st.text(reply["question"])
+    judge = debate["judge"]
+    with st.container(border=True):
+        st.subheader("Judge’s decision")
+        st.markdown(f"**{judge['decision'].capitalize()}**")
+        for field in ("new_evidence_id", "prior_evidence_id"):
+            fact = ledger[judge[field]]
+            st.markdown(fact.statement)
+            render_research_citation(fact)
+        objection = judge["strongest_objection"]
+        st.markdown(f"**Strongest objection · {objection.title()} analyst**")
+        st.text(debate["replies"][objection]["question"])
+        render_research_citation(ledger[debate["replies"][objection]["evidence_id"]])
+        st.markdown("**What would change the view**")
+        st.text(judge["question"])
+    return True
 
 
 def load_reliance_debate(now):

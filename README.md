@@ -11,7 +11,11 @@ The demo opens on Reliance Industries. Select **HDFC Bank**, **Tata Consultancy 
 
 The **Feed** tab links to RBI and MoSPI releases. Select **Refresh SEBI headlines** to read the regulator’s RSS feed. Headlines are leads for verification. Pasted social claims stay outside the evidence until a verifier can corroborate them. Reliance’s Market Shock tab checks the supported claims described below.
 
-All five real company views have **Evidence**, **Analyst debate**, **Forecast**, **Market shock**, **Paper portfolio**, and **Feed**. The debate uses company-specific results and transcript passages for the upside, downside and risk arguments. Read the replies and judge’s decision for the strongest objection and what would change the view. These are rules-based reviews and require no model key.
+All five real company views have **Evidence**, **Analyst debate**, **Forecast**, **Market shock**, **Paper portfolio**, and **Feed**. The dated baseline debates use company-specific results and transcript passages and work without a model key.
+
+For Reliance, select **Evidence → Refresh evidence** to read the official announcement feed and check the latest eligible PDF. The checker currently extracts supported quarterly results and GST findings. If a filing cannot be read or has an unsupported format, the dashboard reports that and keeps the last verified evidence for the session. The original dated baseline is also available.
+
+With a free-tier server-side `GEMINI_API_KEY`, select **Analyst debate → Run live analyst debate** after refreshing. Three role openings and three replies lead to a judge decision. The model receives the desk's verified paraphrases and returns evidence IDs, debate choices, and follow-up questions. Python validates the IDs and renders the facts and precise filing links from the verified records. PDFs, raw quotes, and unverified document text stay outside the prompt.
 
 In **Market shock**, load an example or paste up to three supported claims, one per line, then select **Verify and rerun**. All real companies check supported repo-rate claims against the [RBI policy resolutions](https://www.rbi.org.in/Scripts/Annualpolicy.aspx) and show separate implications for the selected company. HDFC Bank checks its CEO handover, TCS checks the registered Crash Dynamics announcement and corroborates it against Mistral’s publication, Bharti Airtel checks its rights-call reminder, and Hindustan Unilever checks its director commission ballot notice. The company examples are limited to those registered announcements. Reliance checks commercial-paper repayments against the issuer’s [Notices](https://www.ril.com/investors/resource-center/notices) and the registered December 1 GST penalty against its [exchange disclosure](https://www.ril.com/sites/default/files/2026-12/RIL_SE_011226.pdf#page=1).
 
@@ -19,7 +23,7 @@ Paste instructions or unrelated claims alongside an example to test a mixed feed
 
 Use the company selector to try the five fictional companies A17, B04, C12, D28, and E43. Each has its own filing, scenario and registered correction. On A17, the correction revises net profit from a 3% decline to a 7% decline. The neutral practice forecast stays fixed until there is a validated forecast model.
 
-Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for practice companies. The A17 baseline includes a recorded debate. Fictional filing evidence and feed review work without a key for all five.
+Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for practice companies and the refreshed Reliance case. The A17 baseline includes a recorded debate. Fictional filing evidence and feed review work without a key for all five.
 
 ## Watchlist forecasts and judging
 
