@@ -8,13 +8,21 @@ from pathlib import Path
 
 DOCUMENTS = Path(__file__).parent / "data" / "practice" / "documents.json"
 CUTOFF = 20
+PRACTICE_COMPANIES = {
+    "A17": "Consumer goods",
+    "B04": "Industrials",
+    "C12": "Technology",
+    "D28": "Energy",
+    "E43": "Healthcare",
+}
 RESULT = re.compile(r"(Revenue|Net profit) (rose|fell) (\d+(?:\.\d+)?)% year over year\.")
 
 
-def analyze(company, day=CUTOFF, feed=None):
+def analyze(company, day=CUTOFF, feed=None, *, documents=None):
     if not 1 <= day <= CUTOFF:
         raise ValueError("Day must be within the visible practice period (1–20).")
-    documents = json.loads(DOCUMENTS.read_text(encoding="utf-8"))
+    if documents is None:
+        documents = json.loads(DOCUMENTS.read_text(encoding="utf-8"))
     if company not in {doc["company"] for doc in documents}:
         raise ValueError("Unknown practice company.")
     visible = [doc for doc in documents if doc["company"] == company and doc["day"] <= day]
@@ -46,7 +54,7 @@ def analyze(company, day=CUTOFF, feed=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("company", choices=["A17", "B04"])
+    parser.add_argument("company", choices=PRACTICE_COMPANIES)
     parser.add_argument("--day", default=CUTOFF, type=int)
     parser.add_argument("--feed", help="Review an unverified feed item alongside the baseline.")
     args = parser.parse_args()

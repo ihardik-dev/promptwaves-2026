@@ -1,0 +1,13 @@
+{
+  "description": "Structured decisions from the successful live Gemini test shared for the fictional A17 filing.",
+  "model": "gemini-3.1-flash-lite",
+  "responses": [
+    {"citation_id": "a17-results", "metric": "Revenue", "direction": "rose", "magnitude_pct": 12, "period": "year over year"},
+    {"citation_id": "a17-results", "metric": "Net profit", "direction": "fell", "magnitude_pct": 3, "period": "year over year"},
+    {"citation_id": "a17-results", "metric": "Net profit", "direction": "fell", "magnitude_pct": 3, "period": "year over year"},
+    {"target_id": "downside-opening", "disposition": "rebut", "evidence_id": "a17-results:0-32"},
+    {"target_id": "upside-opening", "disposition": "rebut", "evidence_id": "a17-results:33-67"},
+    {"target_id": "upside-opening", "disposition": "rebut", "evidence_id": "a17-results:33-67"},
+    {"emphasis": "balanced", "strongest_objection_id": "downside-reply", "evidence_needed": "cost_breakdown"}
+  ]
+}

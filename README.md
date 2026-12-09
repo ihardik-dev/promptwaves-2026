@@ -1,5 +1,16 @@
 # PromptWaves research desk
 
+## Browser demo
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+The demo opens on fictional Company A17. Use the company selector to switch between A17, B04, C12, D28, and E43. Each company has its own filing, scenario and registered correction. On A17, the correction revises net profit from a 3% decline to a 7% decline. The neutral practice forecast stays fixed until there is a validated forecast model.
+
+Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for any company. The A17 baseline includes a recorded debate. Filing evidence and feed review work without a key for all five. The page links to the separate real-market sources without displaying their raw data. The demo does not yet include a real-data forecast or paper portfolio.
+
 ## Gemini connection test
 
 Create a key for a **Free Tier project without billing enabled** in [Google AI Studio](https://aistudio.google.com/api-keys). Run the command in an interactive terminal, then enter the key at the hidden prompt. You can also set `GEMINI_API_KEY` in your environment and run the command without `--prompt-key`. Keep the key out of chat and Git.
@@ -14,9 +25,10 @@ This calls Gemini 3.1 Flash-Lite using only the fictional A17 results passage. I
 
 ```powershell
 python debate_cli.py --prompt-key
+python debate_cli.py --company B04 --prompt-key
 ```
 
-The debate uses only the fictional A17 quarterly results. It makes seven Gemini calls before retries: three openings, three replies, and one judgment. The upside, downside, and risk roles respond to identified openings. The judge selects which evidence gets the most weight, which objection to preserve, and what further evidence could change the view.
+The debate uses only the selected fictional company's quarterly results. It makes seven Gemini calls before retries: three openings, three replies, and one judgment. The upside, downside, and risk roles respond to identified openings. The judge selects which evidence gets the most weight, which objection to preserve, and what further evidence could change the view.
 
 The CLI shows progress in the terminal and writes the complete result as JSON. Every fact has a document ID, passage label, exact quote and character span. Python validates the model's numeric claims and renders the result using verified facts and selected reasoning options. An unsupported claim stops the run before the judge sees it. Real market data stays in the separate market CLI.
 

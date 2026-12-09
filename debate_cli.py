@@ -1,4 +1,4 @@
-"""Run a citation-checked Gemini debate on the fictional A17 filing."""
+"""Run a citation-checked Gemini debate on a fictional company filing."""
 
 import argparse
 from contextlib import suppress
@@ -8,25 +8,23 @@ from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
 
-from desk import analyze
-from fact_check import CLAIM_FIELDS, fact_id, verify_claim
+from desk import PRACTICE_COMPANIES, analyze
+from fact_check import CLAIM_FIELDS, fact_id, results_summary, verify_claim
 from gemini_client import MODEL, add_key_option, generate_json, read_key, run_cli
 
 
 CHECKPOINT_PATH = Path(__file__).resolve().parent / ".promptwaves" / "debate-a17.json"
+RECORDING_PATH = Path(__file__).parent / "data" / "practice" / "recorded_debate.json"
 ROLES = {
-    "upside": ("Find the reported revenue change.", "Revenue"),
-    "downside": ("Find the reported net profit change.", "Net profit"),
-    "risk": ("Choose the reported result most useful for assessing uncertainty.", None),
+    "upside": ("rose", "Revenue"),
+    "downside": ("fell", "Net profit"),
+    "risk": (None, None),
 }
 RESPONSE_TARGETS = {"upside": "downside", "downside": "upside", "risk": "upside"}
 EMPHASIS = {
-    "growth": "The revenue increase supports the growth case. The fall in net profit limits what "
-              "that growth says about overall performance.",
-    "profitability": "The fall in net profit carries more weight because the revenue increase did "
-                     "not translate into higher profit in this period.",
-    "balanced": "The two figures tell us different things about the quarter. The revenue result "
-                "supports the upside case, while lower net profit supports the downside case.",
+    "growth": "Give more weight to revenue when assessing how sales changed.",
+    "profitability": "Give more weight to net profit as the bottom-line result.",
+    "balanced": "Weigh the sales and bottom-line results together.",
 }
 FOLLOW_UP = {
     "cost_breakdown": "A reconciliation explaining how revenue and expenses contributed to net profit.",
@@ -72,8 +70,12 @@ def write_checkpoint(path, saved):
                 pending.unlink(missing_ok=True)
 
 
-def run_debate(api_key, progress=None, *, checkpoint=None):
-    practice = analyze("A17")
+def run_debate(api_key, progress=None, *, checkpoint=None, snapshot=None, generate=None):
+    practice = analyze("A17") if snapshot is None else snapshot
+    if practice["dataset"] != "Fictional practice data" or practice["company"] not in PRACTICE_COMPANIES:
+        raise ValueError("The debate currently supports the fictional practice companies.")
+    if generate is None:
+        generate = generate_json
     facts = {fact_id(fact): fact for fact in practice["facts"]}
     facts_by_metric = {fact["metric"]: id_ for id_, fact in facts.items()}
     citations = {
@@ -102,7 +104,7 @@ def run_debate(api_key, progress=None, *, checkpoint=None):
         if progress is not None:
             progress(stage)
         try:
-            return generate_json(api_key, prompt, fields)
+            return generate(api_key, prompt, fields)
         except ValueError as exc:
             raise ValueError(f"{stage}: {exc}") from None
 
@@ -112,10 +114,19 @@ def run_debate(api_key, progress=None, *, checkpoint=None):
             write_checkpoint(checkpoint, saved)
 
     openings = {}
-    for role, (instruction, required_metric) in ROLES.items():
+    for role, (direction, preferred_metric) in ROLES.items():
+        matching = [fact["metric"] for fact in facts.values() if fact["direction"] == direction]
+        required_metric = preferred_metric
+        if matching and preferred_metric not in matching:
+            required_metric = matching[0]
+        instruction = (
+            f"Extract the reported change in {required_metric}."
+            if required_metric
+            else "Choose the reported result most useful for assessing uncertainty."
+        )
         claim = ask(
             f"{role} opening",
-            instruction + " Extract one reported fact. Copy its document ID into citation_id and "
+            instruction + " Return one reported fact. Copy its document ID into citation_id and "
             "use a positive percentage magnitude with direction separate.",
             citations,
             CLAIM_FIELDS,
@@ -131,6 +142,12 @@ def run_debate(api_key, progress=None, *, checkpoint=None):
         note = verified["quote"]
         if role == "risk":
             note += " These cited figures alone do not explain what drove the profit change."
+        elif not matching:
+            note += (
+                " Neither reported measure increased."
+                if role == "upside"
+                else " Neither measure declined, and the filing alone cannot show if gains will persist."
+            )
         remember(f"{role} opening", claim)
         openings[role] = {
             "id": f"{role}-opening", "role": role, "evidence_id": id_, "note": note, "claim": verified,
@@ -204,7 +221,8 @@ def run_debate(api_key, progress=None, *, checkpoint=None):
         "judge": {
             "emphasis": emphasis,
             "thesis": f"{citations[revenue_id]['quote']} {citations[profit_id]['quote']} "
-                      f"{EMPHASIS[emphasis]} These figures alone do not establish why profit fell.",
+                      f"{results_summary(practice['facts'])} {EMPHASIS[emphasis]} "
+                      "These figures alone do not establish what drove the profit change.",
             "evidence_ids": [revenue_id, profit_id],
             "strongest_objection": objections[objection_id],
             "what_would_change_the_view": FOLLOW_UP[follow_up],
@@ -212,28 +230,41 @@ def run_debate(api_key, progress=None, *, checkpoint=None):
     }
 
 
+def replay_practice_debate():
+    recording = json.loads(RECORDING_PATH.read_text(encoding="utf-8"))
+    responses = iter(recording["responses"])
+    report = run_debate(None, generate=lambda *_: next(responses))
+    return {**report, "model": recording["model"]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_key_option(parser)
+    parser.add_argument("--company", default="A17", choices=PRACTICE_COMPANIES,
+                        help="Fictional company to debate (default: A17).")
     parser.add_argument("--restart", action="store_true", help="Start over and discard any saved turns.")
     args = parser.parse_args()
     api_key = read_key(parser, args.prompt_key)
+    checkpoint = CHECKPOINT_PATH if args.company == "A17" else CHECKPOINT_PATH.with_name(
+        f"debate-{args.company.lower()}.json"
+    )
 
     def run():
         if args.restart:
             try:
-                CHECKPOINT_PATH.unlink(missing_ok=True)
+                checkpoint.unlink(missing_ok=True)
             except OSError as exc:
                 raise ValueError("Could not discard the local debate checkpoint.") from exc
-        return run_debate(api_key, progress=lambda stage: print(stage, file=sys.stderr), checkpoint=CHECKPOINT_PATH)
+        return run_debate(api_key, progress=lambda stage: print(stage, file=sys.stderr),
+                          checkpoint=checkpoint, snapshot=analyze(args.company))
 
     status = run_cli(run)
     if status == 0:
         try:
-            CHECKPOINT_PATH.unlink(missing_ok=True)
+            checkpoint.unlink(missing_ok=True)
         except OSError:
             print("Could not clear the local debate checkpoint.", file=sys.stderr)
-    elif CHECKPOINT_PATH.exists():
+    elif checkpoint.exists():
         print("Rerun the same command without --restart to resume the verified turns.", file=sys.stderr)
     return status
 

@@ -79,6 +79,30 @@ class DebateTests(unittest.TestCase):
                 run_debate("fake-test-key")
         self.assertEqual(generate.call_count, 2)
 
+    def test_another_company_debates_with_its_own_upside_and_downside_facts(self):
+        snapshot = analyze("B04")
+        revenue, profit = snapshot["facts"]
+
+        def claim(fact):
+            return {**{key: fact[key] for key in ("metric", "direction", "magnitude_pct", "period")},
+                    "citation_id": fact["source"]}
+
+        responses = [
+            claim(profit), claim(revenue), claim(revenue),
+            {"target_id": "downside-opening", "disposition": "rebut", "evidence_id": fact_id(profit)},
+            {"target_id": "upside-opening", "disposition": "rebut", "evidence_id": fact_id(revenue)},
+            {"target_id": "upside-opening", "disposition": "unresolved", "evidence_id": fact_id(profit)},
+            {"emphasis": "balanced", "strongest_objection_id": "risk-reply", "evidence_needed": "cost_breakdown"},
+        ]
+        with patch("debate_cli.generate_json", side_effect=responses) as generate:
+            debate = run_debate("fake-test-key", snapshot=snapshot)
+        for call in generate.call_args_list:
+            self.assertNotIn("a17-results", call.args[1])
+            self.assertIn("b04-results", call.args[1])
+        self.assertEqual(debate["openings"][0]["claim"]["metric"], "Net profit")
+        self.assertEqual(debate["openings"][1]["claim"]["metric"], "Revenue")
+        self.assertIn("Profit rose despite lower revenue", debate["judge"]["thesis"])
+
     def test_rejects_a_rebuttal_that_cites_only_the_claim_it_is_responding_to(self):
         invalid_reply = self.replies()[0] | {"evidence_id": self.profit_id}
         with patch("debate_cli.generate_json", side_effect=[

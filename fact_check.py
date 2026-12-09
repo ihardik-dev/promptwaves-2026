@@ -15,6 +15,16 @@ def fact_id(fact):
     return f"{fact['source']}:{start}-{end}"
 
 
+def results_summary(facts):
+    directions = {fact["metric"]: fact["direction"] for fact in facts}
+    return {
+        ("rose", "fell"): "Revenue grew while profit fell.",
+        ("fell", "rose"): "Profit rose despite lower revenue.",
+        ("rose", "rose"): "Revenue and profit both grew.",
+        ("fell", "fell"): "Revenue and profit both fell.",
+    }[(directions["Revenue"], directions["Net profit"])]
+
+
 def verify_claim(claim, expected):
     if not isinstance(claim, dict) or claim.keys() != CLAIM_FIELDS.keys():
         raise ValueError("Gemini did not return the expected claim fields.")
