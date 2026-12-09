@@ -11,6 +11,22 @@ The demo opens on fictional Company A17. Use the company selector to switch betw
 
 Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for any company. The A17 baseline includes a recorded debate. Filing evidence and feed review work without a key for all five. The page links to the separate real-market sources without displaying their raw data. The demo does not yet include a real-data forecast or paper portfolio.
 
+### Deploy on Streamlit Community Cloud
+
+Connect GitHub in [Streamlit Community Cloud](https://share.streamlit.io), then create an app with the following settings:
+
+| Field | Value |
+| --- | --- |
+| Repository | `ihardik-dev/promptwaves-2026` |
+| Branch | `main` |
+| Main file path | `app.py` |
+| Python version (Advanced settings) | `3.14`, the version tested locally |
+| App URL | Any available subdomain, for example `promptwaves-2026` |
+
+Streamlit installs the root `requirements.txt` and reads the white theme in `.streamlit/config.toml`. Leave Secrets blank for the practice demo. To enable fresh Gemini runs later, add `GEMINI_API_KEY` in Streamlit's app settings.
+
+If Streamlit cannot see the private GitHub repository, grant it access from Streamlit's Linked accounts settings. Once deployed, make the app public in Sharing for judging and open the app URL in a signed-out browser to verify access. [Streamlit deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy)
+
 ## Gemini connection test
 
 Create a key for a **Free Tier project without billing enabled** in [Google AI Studio](https://aistudio.google.com/api-keys). Run the command in an interactive terminal, then enter the key at the hidden prompt. You can also set `GEMINI_API_KEY` in your environment and run the command without `--prompt-key`. Keep the key out of chat and Git.
