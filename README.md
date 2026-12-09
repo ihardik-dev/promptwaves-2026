@@ -13,7 +13,15 @@ Open **Analyst debate** for three rules-based perspectives on Reliance's Q2 FY27
 
 Use the company selector to try the five fictional companies A17, B04, C12, D28, and E43. Each has its own filing, scenario and registered correction. On A17, the correction revises net profit from a 3% decline to a 7% decline. The neutral practice forecast stays fixed until there is a validated forecast model.
 
-Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for practice companies. The A17 baseline includes a recorded debate. Fictional filing evidence and feed review work without a key for all five. The demo does not yet include a real-data forecast or paper portfolio.
+Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for practice companies. The A17 baseline includes a recorded debate. Fictional filing evidence and feed review work without a key for all five.
+
+## Reliance forecast
+
+Run `python forecast_cli.py` in the project environment and open the **Forecast** tab in the local dashboard. The command saves a local evidence report under the Git-ignored `.promptwaves/` directory. The hosted dashboard explains the method and displays an unavailable state without that report.
+
+The event is Reliance's closing-price return exceeding the NIFTY 50 price index return from the forecast close to the close 20 trading sessions later. Both use Yahoo Close without dividend adjustment. The verifier aligns sessions and skips windows with a missing close on either side. Its historical session list comes from the union of the two feeds, so simultaneous omissions are not detectable there. The current forecast needs both prices on the latest expected close in the verified December 2026 NSE calendar.
+
+The estimate is `(wins + 1) / (complete windows + 2)` over up to five years of non-overlapping return windows. The last 12 complete windows form a chronological evaluation. Each forecast uses outcomes that have matured by its start, including earlier evaluation windows after their endpoints close. The Brier score is the mean squared difference between the probability and the observed win indicator. A 50% forecast scores 0.25. The report and its Yahoo-derived outputs stay local while public-use permission remains unresolved.
 
 ### Deploy on Streamlit Community Cloud
 

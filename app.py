@@ -12,6 +12,7 @@ import streamlit as st
 from debate_cli import replay_practice_debate, run_debate
 from desk import PRACTICE_COMPANIES, analyze
 from fact_check import fact_id, results_summary
+from forecast_cli import HORIZON, LOCAL_REPORT, METHOD
 from market_sources import (
     BENCHMARK,
     EQUITY,
@@ -228,11 +229,13 @@ def render_shock(company, scenarios):
 def render_reliance(now):
     st.title("Reliance Industries")
     st.caption("NSE · RELIANCE · Benchmark NIFTY 50")
-    evidence, debate = st.tabs(["Evidence", "Analyst debate"])
+    evidence, debate, forecast = st.tabs(["Evidence", "Analyst debate", "Forecast"])
     with evidence:
         render_reliance_evidence(now)
     with debate:
         render_reliance_debate(now)
+    with forecast:
+        render_reliance_forecast(now)
 
 
 def render_reliance_evidence(now):
@@ -315,6 +318,46 @@ def render_reliance_debate(now):
         st.markdown(f"**Strongest objection** · {debate['strongest_objection']}")
         st.markdown(f"**What would change the view** · {debate['revision_trigger']}")
         st.caption("EBITDA measures earnings before interest, taxes, depreciation and amortization.")
+
+
+def render_reliance_forecast(now):
+    st.header(f"Will Reliance beat NIFTY 50 over the next {HORIZON} trading sessions?")
+    st.markdown("The estimate uses how often Reliance’s price return beat NIFTY 50 across past "
+                f"{HORIZON}-session windows. Returns exclude dividends. The filing debate gives additional context.")
+    st.caption(f"[Reliance price history]({EQUITY.source_url}) · [NIFTY 50 price history]({BENCHMARK.source_url})")
+    try:
+        report = json.loads(LOCAL_REPORT.read_text(encoding="utf-8"))
+        session = date.fromisoformat(report["session"])
+        estimate = report["probability"]
+        holdout = report["holdout"]
+        brier = holdout["brier_score"]
+        neutral = holdout["neutral_brier_score"]
+        if report["method"] != METHOD or not 0 <= estimate <= 1:
+            raise ValueError("Regenerate the forecast with the current method.")
+    except FileNotFoundError:
+        st.info("Forecast unavailable here. The estimate and backtest are available in the local research desk.")
+        return
+    except (OSError, ValueError, TypeError, KeyError):
+        st.warning("Forecast unavailable. The saved local report could not be read.")
+        return
+
+    status = session_freshness(session, latest_expected_session(now))
+    if status != "latest_expected_close":
+        st.warning(f"Forecast unavailable · {SESSION_LABELS[status]}. Last forecast session was {session:%d %b %Y}.")
+        return
+
+    st.metric("Estimated chance of outperformance", f"{estimate:.1%}")
+    st.markdown(f"**Forecast date** · {session:%d %b %Y} close. "
+                f"Score it at the close of the {HORIZON}th NSE trading session after that date.")
+    st.caption(f"Reliance outperformed in {report['historical_wins']} of {report['historical_windows']} "
+               "complete historical windows. The estimate adds one win and one loss to smooth that frequency.")
+    st.subheader("How it did on later dates")
+    st.markdown(f"The backtest scored **{holdout['predictions']} forecasts** from "
+                f"{holdout['first_origin']} through {holdout['last_maturity']}, using only results available at each forecast date.")
+    st.markdown(f"**Brier score** · {brier:.3f} versus {neutral:.3f} for a flat 50% estimate. Lower is better.")
+    if brier >= neutral:
+        st.info("The historical-frequency method did not beat the flat 50% baseline in this backtest.")
+    st.caption("A small backtest gives limited evidence about how well the estimate will work in future markets.")
 
 
 def main():

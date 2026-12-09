@@ -34,12 +34,12 @@ RIL_TERMS = "https://www.ril.com/legal-notice"
 FILING_LIMIT = 5_000_000
 
 
-def fetch_history(symbol, timeout):
+def fetch_history(symbol, timeout, *, period="1mo"):
     import yfinance
 
     yfinance.config.debug.hide_exceptions = False
     history = yfinance.Ticker(symbol).history(
-        period="1mo", interval="1d", auto_adjust=False, timeout=timeout,
+        period=period, interval="1d", auto_adjust=False, timeout=timeout,
     )
     closes = {}
     for timestamp, raw_close in history.get("Close", {}).items():
