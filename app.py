@@ -1,5 +1,6 @@
 """Streamlit judging interface for the PromptWaves research desk."""
 
+from datetime import date, datetime
 from html import escape
 import json
 import os
@@ -11,11 +12,33 @@ import streamlit as st
 from debate_cli import replay_practice_debate, run_debate
 from desk import PRACTICE_COMPANIES, analyze
 from fact_check import fact_id, results_summary
-from market_cli import BENCHMARK, EQUITY, FILING_URL
+from market_cli import (
+    BENCHMARK,
+    EQUITY,
+    EXCHANGE_FILING_PAGE,
+    FILING_DATE,
+    FILING_LOCATOR,
+    FILING_MAX_AGE_DAYS,
+    IST,
+    latest_expected_session,
+    session_freshness,
+)
 from practice_shock import correction_document, review_feed, sample_rumour
 
 
 STYLE = Path(__file__).with_name("frontend.css")
+RELIANCE_CHECK = Path(__file__).parent / "data" / "reliance_check.json"
+COMPANY_LABELS = {
+    EQUITY.symbol: "Reliance Industries · NSE",
+    **{symbol: f"{symbol} · {sector}" for symbol, sector in PRACTICE_COMPANIES.items()},
+}
+SESSION_LABELS = {
+    "unavailable": "Unavailable",
+    "calendar_unverified": "Calendar freshness unknown",
+    "stale": "Stale",
+    "calendar_conflict": "Date conflicts with the NSE calendar",
+    "latest_expected_close": "Latest expected close",
+}
 
 
 def format_change(fact):
@@ -23,11 +46,11 @@ def format_change(fact):
     return f"{sign}{fact['magnitude_pct']:g}%"
 
 
-def render_brand():
-    st.html("""
+def render_brand(data_label):
+    st.html(f"""
         <header class="pw-header">
           <div class="pw-brand"><span class="pw-logo" aria-hidden="true">P</span>PromptWaves</div>
-          <span class="pw-environment"><span aria-hidden="true"></span>Fictional practice data</span>
+          <span class="pw-environment"><span aria-hidden="true"></span>{escape(data_label)}</span>
         </header>
     """)
 
@@ -79,7 +102,7 @@ def render_overview(report):
         with st.container(border=True):
             st.subheader("Source directory")
             st.caption("Open the original sources for the separate Reliance research case.")
-            st.link_button("Reliance results filing ↗", FILING_URL + "#page=3")
+            st.link_button("Reliance results filing ↗", EXCHANGE_FILING_PAGE)
             st.markdown(f"[Reliance price history]({EQUITY.source_url}) · [NIFTY 50 history]({BENCHMARK.source_url})")
 
 
@@ -200,12 +223,77 @@ def render_shock(company, scenarios):
         st.rerun()
 
 
+def render_reliance(now):
+    st.title("Reliance Industries")
+    st.caption("NSE · RELIANCE · Benchmark NIFTY 50")
+    try:
+        check = json.loads(RELIANCE_CHECK.read_text(encoding="utf-8-sig"))
+        checked_at = datetime.fromisoformat(check["checked_at_ist"]).astimezone(IST)
+        paired = date.fromisoformat(check["paired_session"]) if check["paired_session"] else None
+        sessions = {
+            symbol: date.fromisoformat(value) if value else None
+            for symbol, value in check["sessions"].items()
+        }
+        filing_verified = check["verified_filing_date"] == FILING_DATE.isoformat()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        paired, sessions, filing_verified = None, {}, False
+        st.warning("The saved source check is unavailable. Open the original sources below.")
+    else:
+        st.caption(f"Sources last checked locally on {checked_at:%d %b %Y at %H:%M} IST")
+
+    market, filing = st.columns(2, gap="medium")
+    with market, st.container(border=True):
+        st.header("Market session")
+        expected = latest_expected_session(now)
+        if expected:
+            st.caption(f"Latest expected NSE close · {expected:%d %b %Y}")
+        if paired:
+            st.markdown(f"**Matched trading date · {paired:%d %b %Y}**")
+            status = session_freshness(paired, expected)
+            if status != "latest_expected_close":
+                st.warning(SESSION_LABELS[status])
+        else:
+            st.info("No shared trading date was verified in the saved check.")
+
+        for instrument, label in ((EQUITY, "Reliance"), (BENCHMARK, "NIFTY 50")):
+            session = sessions.get(instrument.symbol)
+            status = SESSION_LABELS[session_freshness(session, expected)]
+            session_text = f"{session:%d %b %Y} · " if session else ""
+            st.markdown(f"**{label} · {session_text}{status}**")
+            st.link_button(f"Open {label} price history", instrument.source_url)
+
+    with filing, st.container(border=True):
+        st.header("Filing evidence")
+        st.markdown("**Q2 FY27 results**")
+        st.caption(f"Published {FILING_DATE:%d %b %Y} by Reliance Industries Limited")
+        if not filing_verified:
+            st.warning("Filing passage verification is unavailable in the saved check.")
+        else:
+            st.markdown("Verified the location of the year-over-year gross revenue statement in the issuer’s results.")
+            if (now.date() - FILING_DATE).days > FILING_MAX_AGE_DAYS:
+                st.warning("Stale filing under the desk’s 120-day age limit.")
+        st.caption(FILING_LOCATOR)
+        st.link_button("Open filing on page 3 (SGX)", EXCHANGE_FILING_PAGE, type="primary")
+
+
 def main():
     st.set_page_config(page_title="PromptWaves | Research desk", layout="wide")
     st.html(STYLE)
-    render_brand()
-    company = st.selectbox("Practice company", tuple(PRACTICE_COMPANIES), width=320,
-                           format_func=lambda symbol: f"{symbol} · {PRACTICE_COMPANIES[symbol]}")
+    brand = st.container()
+    company = st.selectbox("Company", tuple(COMPANY_LABELS), key="company", width=320,
+                           format_func=COMPANY_LABELS.__getitem__)
+    if company == EQUITY.symbol:
+        with brand:
+            render_brand("Real company")
+        render_reliance(datetime.now(IST))
+    else:
+        with brand:
+            render_brand("Fictional practice data")
+        render_practice(company)
+    st.html('<footer class="pw-footer">Educational paper research. No investment recommendations or real trades.</footer>')
+
+
+def render_practice(company):
     scenarios = st.session_state.setdefault("scenarios", {})
     scenario = scenarios.get(company)
     baseline = analyze(company)
@@ -220,7 +308,6 @@ def main():
         render_debate(current, baseline)
     with shock:
         render_shock(company, scenarios)
-    st.html('<footer class="pw-footer">Educational paper research. No investment recommendations or real trades.</footer>')
 
 
 if __name__ == "__main__":

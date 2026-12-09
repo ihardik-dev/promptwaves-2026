@@ -1,7 +1,7 @@
 import unittest
 from datetime import date, datetime
 
-from market_cli import BENCHMARK, EQUITY, IST, filing_report, latest_expected_session, market_report
+from market_cli import BENCHMARK, EQUITY, IST, filing_report, latest_expected_session, market_report, public_check
 
 
 class MarketSnapshotTests(unittest.TestCase):
@@ -55,3 +55,18 @@ class MarketSnapshotTests(unittest.TestCase):
         result = filing_report(datetime(2026, 12, 9, 18, tzinfo=IST), 1, lambda _: b"broken")
         self.assertEqual(result["freshness"], "unavailable")
         self.assertNotIn("passage", result)
+
+    def test_public_check_keeps_dates_without_prices_or_filing_text(self):
+        session = date(2026, 12, 9)
+        timestamp = "2026-12-09T18:00:00+05:30"
+        filing = {"published_date": "2026-10-30", "passage": "Private filing text"}
+        market = self.snapshot({session: 100}, {session: 26000})
+        self.assertEqual(
+            public_check({"as_of_ist": timestamp, "market": market, "filing": filing}),
+            {
+                "checked_at_ist": timestamp,
+                "paired_session": "2026-12-09",
+                "sessions": {EQUITY.symbol: "2026-12-09", BENCHMARK.symbol: "2026-12-09"},
+                "verified_filing_date": "2026-10-30",
+            },
+        )

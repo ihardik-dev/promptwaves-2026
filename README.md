@@ -7,9 +7,11 @@
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-The demo opens on fictional Company A17. Use the company selector to switch between A17, B04, C12, D28, and E43. Each company has its own filing, scenario and registered correction. On A17, the correction revises net profit from a 3% decline to a 7% decline. The neutral practice forecast stays fixed until there is a validated forecast model.
+The demo opens on Reliance Industries. It shows the last locally verified trading date for Reliance and NIFTY 50, the freshness of those observations, links to both price histories, and the exact PDF page for the filing evidence. The hosted view uses a saved source check. It compares its dates against the current NSE session and keeps raw quotes and filing text in the local CLI.
 
-Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for any company. The A17 baseline includes a recorded debate. Filing evidence and feed review work without a key for all five. The page links to the separate real-market sources without displaying their raw data. The demo does not yet include a real-data forecast or paper portfolio.
+Use the company selector to try the five fictional companies A17, B04, C12, D28, and E43. Each has its own filing, scenario and registered correction. On A17, the correction revises net profit from a 3% decline to a 7% decline. The neutral practice forecast stays fixed until there is a validated forecast model.
+
+Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for practice companies. The A17 baseline includes a recorded debate. Fictional filing evidence and feed review work without a key for all five. The demo does not yet include a real-data forecast or paper portfolio.
 
 ### Deploy on Streamlit Community Cloud
 
@@ -66,14 +68,20 @@ Use Python 3.11 or newer. Setup was verified with Python 3.14. The JSON report i
 
 The prices are completed daily observations. The CLI compares the latest shared session with the expected NSE close and flags a stale shared pair. When no shared session exists, it shows any individually available values and skips comparison. The calendar check covers December 2026 and uses 16:00 IST as a conservative eligibility threshold for same-day daily bars, including the closing auction. Outside the verified calendar range it reports calendar freshness as unknown. A source outage returns unavailable data. Market rows and filings are fetched in memory each run. The CLI checks one registered Q2 FY27 filing against its published date, the results section and a 120-day age threshold. It does not discover newer filings.
 
+Run the following in PowerShell to refresh the dashboard’s saved check. Inspect the output before committing it. The export includes only dates and verification status.
+
+```powershell
+.\.venv\Scripts\python.exe market_cli.py --public-json | Set-Content -Encoding utf8 data/reliance_check.json
+```
+
 ## Sources and public display
 
 | Source | Use in this build | Public display status |
 |---|---|---|
 | [Yahoo Finance RELIANCE.NS](https://finance.yahoo.com/quote/RELIANCE.NS/history/) and [Yahoo Finance NIFTY 50](https://finance.yahoo.com/quote/%5ENSEI/history/) via [yfinance](https://github.com/ranaroussi/yfinance) | Local quote research. Daily Close with `auto_adjust=False`, in INR for the stock and index points for the benchmark. | Yahoo Finance says the supplied data must not be redistributed. Keep the raw rows and local CLI reports out of the public demo and repo. [Provider notice](https://in.help.yahoo.com/kb/SLN2310.html) |
-| [Reliance financial results filing](https://www.ril.com/sites/default/files/2026-10/SE_30102026_MR.pdf#page=3) | Local reading of the October 30, 2026 exchange submission. PDF page 3, first Gross Revenue bullet under Quarterly Performance. The CLI extracts the wording directly, with PDF whitespace normalized. | Provide a link to the source for readers. Republishing the excerpt or PDF is not cleared by the site's personal-use notice. [Reliance legal notice](https://www.ril.com/legal-notice) |
+| [Reliance financial results filing on SGX](https://links.sgx.com/FileOpen/SE_30102026_MR.ashx?App=Announcement&FileID=910005#page=3) | PDF page 3, first Gross Revenue bullet under Quarterly Performance. The CLI verifies the issuer-hosted copy, which matched the SGX PDF byte for byte. | The demo links to SGX. The excerpt and PDF are used locally for verification. |
 | [NSE holiday circular](https://nsearchives.nseindia.com/content/circulars/CMTR71775.pdf) and [closing auction FAQ](https://www.nseindia.com/static/trade/continuous-markets-FAQs) | Reference for the December calendar and the after-close timing assumption. | Linked as references. No exchange quote data comes from this adapter. |
 
-No zero-cost price source has been cleared for public display for this build. A public deployment needs an alternate source with suitable terms or express permission. See [ARCHITECTURE.md](ARCHITECTURE.md) for the revised handbook decisions.
+Displaying raw prices will require a source whose terms allow it or express permission. See [ARCHITECTURE.md](ARCHITECTURE.md) for the revised handbook decisions.
 
 The fictional practice CLI in `desk.py` is the offline baseline. Python, yfinance and pypdf are used in Milestone 1. Codex assisted with planning, implementation and tests. Runtime LLM inference is outside this milestone.

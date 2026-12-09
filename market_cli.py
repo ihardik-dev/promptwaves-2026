@@ -21,7 +21,9 @@ DAY = timedelta(days=1)
 YAHOO_TERMS = "https://in.help.yahoo.com/kb/SLN2310.html"
 RIL_TERMS = "https://www.ril.com/legal-notice"
 FILING_URL = "https://www.ril.com/sites/default/files/2026-10/SE_30102026_MR.pdf"
+EXCHANGE_FILING_PAGE = "https://links.sgx.com/FileOpen/SE_30102026_MR.ashx?App=Announcement&FileID=910005#page=3"
 FILING_DATE = date(2026, 10, 30)
+FILING_LOCATOR = "PDF page 3, Quarterly Performance (2Q FY27 vs 2Q FY26), Gross Revenue bullet"
 FILING_MAX_AGE_DAYS = 120
 FILING_LIMIT = 5_000_000
 CALENDAR_URL = "https://nsearchives.nseindia.com/content/circulars/CMTR71775.pdf"
@@ -58,6 +60,18 @@ def latest_expected_session(as_of):
             return session
         session -= DAY
     return None
+
+
+def session_freshness(session, expected):
+    if session is None:
+        return "unavailable"
+    if expected is None:
+        return "calendar_unverified"
+    if session < expected:
+        return "stale"
+    if session > expected:
+        return "calendar_conflict"
+    return "latest_expected_close"
 
 
 def fetch_history(symbol, timeout):
@@ -149,16 +163,7 @@ def market_report(as_of, timeout, history=fetch_history):
         row["session"] = day.isoformat() if day else None
         row["close"] = prices.get(day)
         row["age_days"] = (local_time.date() - day).days if day else None
-        if day is None:
-            row["freshness"] = "unavailable"
-        elif expected is None:
-            row["freshness"] = "calendar_unverified"
-        elif day < expected:
-            row["freshness"] = "stale"
-        elif day > expected:
-            row["freshness"] = "calendar_conflict"
-        else:
-            row["freshness"] = "latest_expected_close"
+        row["freshness"] = session_freshness(day, expected)
 
     return {
         "paired_session": paired.isoformat() if paired else None,
@@ -186,7 +191,7 @@ def filing_report(as_of, timeout, download=fetch_filing):
             "terms": RIL_TERMS,
             "public_display": "Source link for reference; no clearance for republishing the excerpt.",
         },
-        "locator": "PDF page 3, Quarterly Performance (2Q FY27 vs 2Q FY26), Gross Revenue bullet",
+        "locator": FILING_LOCATOR,
     }
     if age <= 0:
         record["error"] = "The exact publication time is unavailable on the filing date."
@@ -233,9 +238,22 @@ def print_report(report):
     print("\nLocal educational research. See README for source and public display terms.")
 
 
+def public_check(report):
+    """Export only dates and verification status from the local report."""
+    market, filing = report["market"], report["filing"]
+    return {
+        "checked_at_ist": report["as_of_ist"],
+        "paired_session": market["paired_session"],
+        "sessions": {row["symbol"]: row["session"] for row in market["observations"]},
+        "verified_filing_date": filing["published_date"] if "passage" in filing else None,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--json", action="store_true", help="Emit a machine-readable local report.")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="Emit a machine-readable local report.")
+    output.add_argument("--public-json", action="store_true", help="Emit only dates and verification status.")
     parser.add_argument("--timeout", type=float, default=10, help="Per-request timeout in seconds.")
     args = parser.parse_args()
     if not isfinite(args.timeout) or args.timeout <= 0:
@@ -246,7 +264,9 @@ def main():
         "market": market_report(as_of, args.timeout),
         "filing": filing_report(as_of, args.timeout),
     }
-    if args.json:
+    if args.public_json:
+        print(json.dumps(public_check(report), indent=2))
+    elif args.json:
         print(json.dumps(report, indent=2))
     else:
         sys.stdout.reconfigure(encoding="utf-8")
