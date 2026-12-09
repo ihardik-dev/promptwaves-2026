@@ -24,10 +24,12 @@ from market_sources import (
     session_freshness,
 )
 from practice_shock import correction_document, review_feed, sample_rumour
+from reliance_debate import SIGNALS, run_reliance_debate
 
 
 STYLE = Path(__file__).with_name("frontend.css")
 RELIANCE_CHECK = Path(__file__).parent / "data" / "reliance_check.json"
+RELIANCE_DEBATE_CHECK = RELIANCE_CHECK.with_name("reliance_debate_check.json")
 COMPANY_LABELS = {
     EQUITY.symbol: "Reliance Industries · NSE",
     **{symbol: f"{symbol} · {sector}" for symbol, sector in PRACTICE_COMPANIES.items()},
@@ -226,6 +228,14 @@ def render_shock(company, scenarios):
 def render_reliance(now):
     st.title("Reliance Industries")
     st.caption("NSE · RELIANCE · Benchmark NIFTY 50")
+    evidence, debate = st.tabs(["Evidence", "Analyst debate"])
+    with evidence:
+        render_reliance_evidence(now)
+    with debate:
+        render_reliance_debate(now)
+
+
+def render_reliance_evidence(now):
     try:
         check = json.loads(RELIANCE_CHECK.read_text(encoding="utf-8-sig"))
         checked_at = datetime.fromisoformat(check["checked_at_ist"]).astimezone(IST)
@@ -274,6 +284,37 @@ def render_reliance(now):
                 st.warning("Stale filing under the desk’s 120-day age limit.")
         st.caption(FILING_LOCATOR)
         st.link_button("Open filing on page 3 (SGX)", EXCHANGE_FILING_PAGE, type="primary")
+
+
+def render_reliance_debate(now):
+    try:
+        check = json.loads(RELIANCE_DEBATE_CHECK.read_text(encoding="utf-8-sig"))
+        debate = run_reliance_debate(check, now)
+    except (OSError, ValueError, TypeError, KeyError):
+        st.warning("The Reliance debate needs a verified check of all three filing signals.")
+        return
+
+    checked = debate["checked_at"]
+    st.caption(f"Q2 FY27 results · Filed {FILING_DATE:%d %b %Y} · Verified {checked:%d %b %Y at %H:%M} IST · Rules-based review")
+    if (now.date() - FILING_DATE).days > FILING_MAX_AGE_DAYS:
+        st.warning("Historical debate. The filing is past the desk’s 120-day age limit.")
+
+    for turn in debate["turns"]:
+        with st.expander(f"{turn['role']} analyst", expanded=True):
+            signal = SIGNALS[turn["evidence"]]
+            st.markdown(f"**{signal.metric} {signal.direction} year over year.** {turn['argument']}")
+            st.caption(f"[Open the {signal.metric.lower()} passage on page {signal.page}]({signal.url})")
+            reply_signal = SIGNALS[turn["reply_evidence"]]
+            st.markdown(f"**Reply to {turn['responds_to'].lower()}** · {turn['reply']}")
+            st.caption(f"[Source for reply · {reply_signal.metric.lower()}, page {reply_signal.page}]({reply_signal.url})")
+
+    with st.container(border=True):
+        st.subheader("Judge’s decision")
+        st.markdown(debate["thesis"])
+        st.caption(" · ".join(f"[{signal.metric}, page {signal.page}]({signal.url})" for signal in SIGNALS.values()))
+        st.markdown(f"**Strongest objection** · {debate['strongest_objection']}")
+        st.markdown(f"**What would change the view** · {debate['revision_trigger']}")
+        st.caption("EBITDA measures earnings before interest, taxes, depreciation and amortization.")
 
 
 def main():

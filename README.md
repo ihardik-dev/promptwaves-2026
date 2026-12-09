@@ -9,6 +9,8 @@
 
 The demo opens on Reliance Industries. It shows the last locally verified trading date for Reliance and NIFTY 50, the freshness of those observations, links to both price histories, and the exact PDF page for the filing evidence. The hosted view uses a saved source check. It compares its dates against the current NSE session and keeps raw quotes and filing text in the local CLI.
 
+Open **Analyst debate** for three rules-based perspectives on Reliance's Q2 FY27 filing. The analysts weigh revenue, financing costs and oil and gas earnings, then respond to one another before the judge gives a thesis. The public review uses locally verified directions and page links. It requires no model key.
+
 Use the company selector to try the five fictional companies A17, B04, C12, D28, and E43. Each has its own filing, scenario and registered correction. On A17, the correction revises net profit from a 3% decline to a 7% decline. The neutral practice forecast stays fixed until there is a validated forecast model.
 
 Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for practice companies. The A17 baseline includes a recorded debate. Fictional filing evidence and feed review work without a key for all five. The demo does not yet include a real-data forecast or paper portfolio.
@@ -72,6 +74,12 @@ Run the following in PowerShell to refresh the dashboard’s saved check. Inspec
 
 ```powershell
 .\.venv\Scripts\python.exe market_cli.py --public-json | Set-Content -Encoding utf8 data/reliance_check.json
+```
+
+To refresh the Reliance debate evidence, run the following and save successful output to `data/reliance_debate_check.json`. The verifier checks each signal on the registered filing page. It exports the direction of change with its filing and check dates.
+
+```powershell
+.\.venv\Scripts\python.exe reliance_debate.py
 ```
 
 ## Sources and public display

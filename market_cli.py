@@ -62,14 +62,19 @@ def fetch_filing(timeout):
     return data
 
 
-def filing_passage(content):
+def read_results_filing(content):
     if not content.startswith(b"%PDF-"):
         raise ValueError("Issuer response is missing a PDF header.")
     pdf = PdfReader(BytesIO(content))
     cover = " ".join(pdf.pages[0].extract_text().split())
-    page = " ".join(pdf.pages[2].extract_text().split())
     if "October 30, 2026" not in cover or "Trading Symbol: RELIANCE" not in cover:
         raise ValueError("Filing date or issuer differs from the registered source.")
+    return pdf
+
+
+def filing_passage(content):
+    pdf = read_results_filing(content)
+    page = " ".join(pdf.pages[2].extract_text().split())
     headline = "Quarterly Performance (2Q FY27 vs 2Q FY26)"
     section_at = page.find(headline)
     if section_at == -1:
