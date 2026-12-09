@@ -121,7 +121,7 @@ def render_debate(report, baseline):
         debate = replay_practice_debate()
         result_label = "Recorded Gemini run · baseline evidence"
     if debate is None:
-        st.info("No Gemini debate has run for this filing. Its verified figures are in the Evidence tab.")
+        st.info("Analyst review is not available for this filing. Open the Evidence tab to see the verified figures and source passages.")
         return
 
     st.caption(f"{result_label} · {debate['model']}")
