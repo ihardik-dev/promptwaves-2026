@@ -15,6 +15,7 @@ from streamlit.errors import StreamlitSecretNotFoundError
 
 from debate_cli import replay_practice_debate, run_debate
 from company_sources import COMPANIES, local_forecast_path
+from demo_prices import DEMO_AS_OF, demo_bars
 from desk import PRACTICE_COMPANIES, analyze
 from fact_check import fact_id, results_summary
 from forecast_cli import HORIZON, METHOD, forecast_bars, report_for_company
@@ -399,9 +400,8 @@ def current_shock_book(expected):
 
 
 def update_paper_shock(outcomes, now, review_key):
-    if not local_yahoo_enabled():
-        return
-    book = current_shock_book(latest_expected_session(now))
+    as_of = now if local_yahoo_enabled() else DEMO_AS_OF
+    book = current_shock_book(latest_expected_session(as_of))
     result = apply_portfolio_shock(book, outcomes) if book else None
     if result is not None and result.after is not book:
         st.session_state["paper_shock_book"] = result.after
@@ -409,7 +409,7 @@ def update_paper_shock(outcomes, now, review_key):
 
 
 def render_paper_shock(review_key):
-    if not local_yahoo_enabled() or f"{review_key}:paper" not in st.session_state:
+    if f"{review_key}:paper" not in st.session_state:
         return
     st.subheader("Paper portfolio impact")
     result = st.session_state[f"{review_key}:paper"]
@@ -466,34 +466,39 @@ def local_yahoo_enabled():
 
 
 @st.cache_data(max_entries=4, show_spinner=False)
-def forecast_benchmark(expected):
-    return {day: close for day, (close, _) in forecast_bars(BENCHMARK.symbol, expected).items()}
+def forecast_benchmark(expected, demo):
+    load_bars = demo_bars if demo else forecast_bars
+    return {day: close for day, (close, _) in load_bars(BENCHMARK.symbol, expected).items()}
 
 
 @st.cache_data(max_entries=128, show_spinner=False)
-def generate_nse_forecast(ticker, price_symbol, expected, _as_of):
-    benchmark = forecast_benchmark(expected)
-    bars = forecast_bars(price_symbol, expected)
+def generate_nse_forecast(ticker, price_symbol, expected, _as_of, *, demo=False):
+    benchmark = forecast_benchmark(expected, demo)
+    load_bars = demo_bars if demo else forecast_bars
+    bars = load_bars(price_symbol, expected)
     return report_for_company(ticker, bars, benchmark, _as_of, expected)
 
 
 def render_company_forecast(ticker, now, *, instrument=None, on_demand=False):
     instrument = instrument or COMPANIES[ticker].instrument
-    st.header(f"Will {instrument.name} beat NIFTY 50 over the next {HORIZON} trading sessions?")
-    st.markdown(f"The estimate uses how often the company’s price return beat NIFTY 50 across past "
-                f"{HORIZON}-session windows. Returns exclude dividends.")
-    st.caption(f"[Company price and volume history]({instrument.source_url}) · [NIFTY 50 price history]({BENCHMARK.source_url})")
-    expected = latest_expected_session(now)
+    demo = on_demand and not local_yahoo_enabled()
+    benchmark_name = "the simulated benchmark" if demo else "NIFTY 50"
+    st.header(f"Will {instrument.name} beat {benchmark_name} over the next {HORIZON} sessions?")
+    if demo:
+        st.info("Public demo · The forecast and backtest use simulated price histories for the selected ticker and benchmark.")
+    else:
+        st.markdown(f"The estimate uses how often the company’s price return beat NIFTY 50 across past "
+                    f"{HORIZON}-session windows. Returns exclude dividends.")
+        st.caption(f"[Company price and volume history]({instrument.source_url}) · [NIFTY 50 price history]({BENCHMARK.source_url})")
+    as_of = DEMO_AS_OF if demo else now
+    expected = latest_expected_session(as_of)
     if on_demand:
-        if not local_yahoo_enabled():
-            st.info("Yahoo Finance forecasts are available in the local app.")
-            return
         if expected is None:
             st.warning("Forecast unavailable. The NSE calendar cannot verify the latest completed session.")
             return
         try:
-            with st.spinner("Checking Yahoo Finance forecast…"):
-                report = generate_nse_forecast(ticker, instrument.symbol, expected, now)
+            with st.spinner("Calculating forecast…"):
+                report = generate_nse_forecast(ticker, instrument.symbol, expected, as_of, demo=demo)
         except ValueError as error:
             st.warning(f"Forecast unavailable. {error}")
             return
@@ -517,7 +522,7 @@ def render_company_forecast(ticker, now, *, instrument=None, on_demand=False):
         return
 
     status = session_freshness(session, expected)
-    if "close" in report:
+    if not demo and "close" in report:
         volume = f"{report['volume']:,} shares" if report["volume"] is not None else "Unavailable"
         st.caption(f"Local observation · {session:%d %b %Y} · ₹{report['close']:,.2f} close · {volume} volume")
     if status != "latest_expected_close":
@@ -525,8 +530,11 @@ def render_company_forecast(ticker, now, *, instrument=None, on_demand=False):
         return
 
     st.metric("Estimated chance of outperformance", f"{estimate:.1%}")
-    st.markdown(f"**Forecast date** · {session:%d %b %Y} close. "
-                f"Score it at the close of the {HORIZON}th NSE trading session after that date.")
+    if demo:
+        st.markdown(f"**Simulation cutoff** · {session:%d %b %Y} · {HORIZON}-session horizon.")
+    else:
+        st.markdown(f"**Forecast date** · {session:%d %b %Y} close. "
+                    f"Score it at the close of the {HORIZON}th NSE trading session after that date.")
     st.caption(f"The company outperformed in {report['historical_wins']} of {report['historical_windows']} "
                "complete historical windows. The estimate adds one win and one loss to smooth that frequency.")
     st.subheader("How it did on later dates")
@@ -629,10 +637,7 @@ def portfolio_listing(symbol):
 def render_paper_portfolio(now):
     st.header("Paper portfolio")
     st.caption("Virtual cash and simulated holdings. Educational use only.")
-    if local_yahoo_enabled():
-        render_forecast_portfolio(now)
-    else:
-        st.info("Building the paper portfolio is available in the local app.")
+    render_forecast_portfolio(now)
 
 
 def edit_portfolio_universe():
@@ -681,12 +686,17 @@ def edit_portfolio_universe():
 
 
 def render_forecast_portfolio(now):
-    expected = latest_expected_session(now)
+    demo = not local_yahoo_enabled()
+    as_of = DEMO_AS_OF if demo else now
+    expected = latest_expected_session(as_of)
     if expected is None:
         st.warning("The NSE calendar cannot verify the latest completed session.")
         return
-    st.caption(f"Completed NSE session · {expected:%d %b %Y} · "
-               f"[Yahoo Finance NIFTY 50 history]({BENCHMARK.source_url})")
+    if demo:
+        st.info(f"Public demo · Simulated price histories and benchmark through {expected:%d %b %Y}.")
+    else:
+        st.caption(f"Completed NSE session · {expected:%d %b %Y} · "
+                   f"[Yahoo Finance NIFTY 50 history]({BENCHMARK.source_url})")
     universe = edit_portfolio_universe()
     book = current_shock_book(expected)
     if book is not None:
@@ -695,8 +705,9 @@ def render_forecast_portfolio(now):
             st.info("Company list edited. Rebuild to apply your changes to the current allocation.")
     if st.button("Build portfolio" if book is None else "Rebuild portfolio", key="build_forecast_portfolio"):
         try:
-            with st.spinner("Checking Yahoo Finance histories and calculating paper allocations…"):
-                snapshot = build_forecast_portfolio(now, load_bars=forecast_bars, universe=universe)
+            with st.spinner("Calculating paper allocations…"):
+                load_bars = demo_bars if demo else forecast_bars
+                snapshot = build_forecast_portfolio(as_of, load_bars=load_bars, universe=universe)
         except (OSError, ValueError) as error:
             st.warning(f"Portfolio unavailable. {error}")
         else:

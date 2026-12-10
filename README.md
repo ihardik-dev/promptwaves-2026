@@ -7,7 +7,7 @@
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-The demo opens with NSE company search and the paper portfolio. The hosted view links to source documents and keeps Yahoo prices, volumes and derived results local.
+The demo opens with NSE company search and the paper portfolio. On the hosted app, Forecast and Paper portfolio use labeled simulated price histories for the chosen tickers and benchmark. The public demo runs the same forecast and allocation engines, including portfolio edits and verified shock rules. Yahoo data and Yahoo-derived results stay local.
 
 Use **Search NSE companies** to find a company by name or ticker in the NSE main-board equity directory. Selecting a result checks NSE announcements from the past 30 days, the completed NSE equity bhavcopy, and Google News headlines from the past 14 days in parallel. Each panel reports its own availability. News results are leads.
 
