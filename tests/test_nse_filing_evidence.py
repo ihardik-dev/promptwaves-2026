@@ -46,6 +46,26 @@ def table(scope, unit, cells=("(123.45)", "234.50", "1,23,456.70")):
 
 
 class NSEFilingEvidenceTests(unittest.TestCase):
+    def test_results_with_dates_wrapped_across_two_header_lines(self):
+        centers = (62, 86, 110, 134, 158, 182)
+        annex = "\n".join((
+            LISTING.name,
+            "Standalone financial results for the quarter and half year ended 30 September 2026",
+            "₹ in crore",
+            placed("", ("Quarter ended", "Quarter ended", "Quarter ended", "Half Year", "Half Year", "Year ended"), centers),
+            placed("Particulars", ("30.09.2026", "30.06.2026", "30.09.2025", "", "", "31.03.2026"), centers),
+            placed("", ("", "", "", "30.09.2026", "30.09.2025", ""), centers),
+            placed("Revenue from operations", ("100", "90", "80", "190", "150", "300"), centers),
+            placed("Total income", ("110", "95", "85", "205", "160", "320"), centers),
+        ))
+        findings = [item for item in self.verify(annex).findings if item.observations]
+        self.assertEqual(len(findings), 2)
+        self.assertEqual([item.ended for item in findings[0].observations],
+                         [date(2026, 9, 30), date(2026, 6, 30), date(2025, 9, 30),
+                          date(2026, 9, 30), date(2025, 9, 30), date(2026, 3, 31)])
+        self.assertEqual(findings[0].observations[2].amount, Decimal("80"))
+        self.assertEqual(findings[0].observations[3].period, "Half year ended")
+
     def test_damaged_comparison_date_keeps_only_verified_current_quarter(self):
         annex = "\n".join((
             LISTING.name,

@@ -292,6 +292,28 @@ def read_announcement_passages(listing, filing, *, fetch=fetch_exchange_pdf):
 
 def financial_columns(header):
     """Map each printed date to a period only if the grouped labels line up."""
+    # Some statements wrap only the half-year dates onto the next line.
+    # Pair every period label with exactly one horizontally aligned date.
+    for index in range(len(header) - 2):
+        labels = list(re.finditer(r"\b(quarter|half[ -]year|year)\b", header[index], re.I))
+        if len(labels) < 3 or not re.search(r"\bParticulars\b", header[index + 1], re.I):
+            continue
+        dates = [
+            (match.start(), match.end(), parse_date(match[0]))
+            for row in header[index + 1:index + 3]
+            for match in DATE_MATCH.finditer(row)
+        ]
+        if len(dates) != len(labels) or not all(ended for _, _, ended in dates):
+            continue
+        dates.sort()
+        columns = []
+        for label, (start, end, ended) in zip(labels, dates):
+            if abs((label.start() + label.end()) / 2 - (start + end) / 2) > 12:
+                break
+            period = PERIOD_LABELS.get(label[1].lower(), label[1].capitalize() + " ended")
+            columns.append(PeriodColumn(start, end, ended, period))
+        if len(columns) == len(dates) and len({(c.ended, c.period) for c in columns}) == len(columns):
+            return index + 2, tuple(columns)
     for line_number, line in enumerate(header):
         if not re.search(r"\bParticulars\b", line, re.I):
             continue
@@ -446,8 +468,7 @@ def read_amount(value):
 
 
 def observations_for_row(line, columns, unit, scope):
-    # Tail cells must be separable in the layout and each value must fit its
-    # own date column. Count alone cannot detect a value shifted by extraction.
+    # Require a separate value for every dated column, in the same order.
     parts = tuple(re.finditer(r"\S(?:.*?\S)?(?= {2,}|$)", line.rstrip()))
     cells = parts[-len(columns):]
     if len(parts) <= len(columns):
@@ -495,6 +516,81 @@ def scanned_results_findings(content, listing, filing, digest, page_indexes):
                 findings.append(replace(candidate, observations=confirmed))
         if len(findings) >= 2:
             break
+    return tuple(findings)
+
+
+def corroborated_current_quarter(content, layout, page, listing, filing, digest):
+    """Recover the first quarter of a verified results table using two OCR reads."""
+    lines = [line for line in layout.splitlines() if line.strip()]
+    title = next((i for i, line in enumerate(lines[:14])
+                  if re.search(r"financial\s+results(?:\s+for)?\s*$|financial\s+results\s+for\b", line, re.I)
+                  and re.search(r"\b(?:standalone|consolidated)\b", line, re.I)), None)
+    if title is None or not names_issuer("\n".join(lines[:title]), listing.name):
+        return ()
+    scope_match = re.search(r"\b(standalone|consolidated)\b", lines[title], re.I)
+    header = lines[title + 1:title + 12]
+    if not any(re.search(r"\b(?:quarter|three months)\b", line, re.I) for line in header):
+        return ()
+    date_row = next((line for line in header if len(list(DATE_MATCH.finditer(line))) >= 3), "")
+    dates = [parse_date(match[0]) for match in DATE_MATCH.finditer(date_row)]
+    if len(dates) < 3:
+        # Some bank statements split month names and day/year over two rows.
+        dates = []
+        for top, bottom in zip(header, header[1:]):
+            months = list(re.finditer(rf"\b({MONTH})\b", top, re.I))
+            if len(months) < 3:
+                continue
+            candidate_dates = []
+            for index, month in enumerate(months):
+                left = month.start() - 3
+                right = months[index + 1].start() - 3 if index + 1 < len(months) else len(top) + 20
+                tails = [match for row in (top, bottom)
+                         for match in re.finditer(r"\b\d{1,2},?\s*\d{4}\b", row)
+                         if left <= match.start() < right]
+                if len(tails) != 1:
+                    break
+                candidate_dates.append(parse_date(f"{month[0]} {tails[0][0]}"))
+            if len(candidate_dates) == len(months):
+                dates = candidate_dates
+                break
+    if len(dates) < 3 or not all(dates[:3]) or not dates[0] > dates[1] > dates[2]:
+        return ()
+    if dates[0].month != dates[2].month or dates[0].year != dates[2].year + 1:
+        return ()
+    if dates[0] > filing.published.date():
+        return ()
+    if not any(re.search(r"\bin\s+crores?\b", line, re.I) for line in header):
+        return ()
+
+    def read(width):
+        result = {}
+        ocr = read_scanned_layout(content, page - 1, width=width, top_fraction=0.9)
+        for line in ocr.splitlines():
+            cells = [part.strip() for part in re.split(r" {2,}", line.strip()) if part.strip()]
+            if len(cells) != 7:
+                continue
+            label = re.sub(r"[^a-z]", "", cells[0].casefold())
+            metric = next((name for pattern, name in METRICS.items()
+                           if re.match(re.sub(r"[^a-z]", "", name.casefold()), label)), None)
+            amount = read_amount(cells[1])
+            if metric and amount is not None:
+                result.setdefault(metric, []).append((amount, cells[1], line.strip()))
+        return result
+
+    first, second = read(1450), read(1650)
+    findings = []
+    for metric, values in first.items():
+        other = second.get(metric, ())
+        if len(values) != 1 or len(other) != 1 or values[0][0] != other[0][0]:
+            continue
+        amount, reported, row_text = values[0]
+        observation = FinancialObservation(amount, reported, "crore (currency unspecified)",
+                                           "Quarter ended", dates[0], scope_match[1].lower())
+        passage = FilingPassage(page, 0, row_text, f"“{metric}” row")
+        findings.append(make_finding(
+            f"nse:{digest}:{scope_match[1].lower()}:{metric.lower().replace(' ', '-')}",
+            f"{scope_match[1].capitalize()} {metric.lower()}", filing, passage, (observation,),
+        ))
     return tuple(findings)
 
 
@@ -738,8 +834,14 @@ def release_table_rows(lines, index, page, filing, digest, scope, published, sta
 
 def table_findings(layout, page, listing, filing, digest, *, scanned=False):
     lines = [line for line in layout.splitlines() if line.strip()]
-    titles = [i for i, line in enumerate(lines[:14])
-              if re.search(r"\bfinancial results\s+for\b", " ".join(line.split()), re.I)]
+    titles = [
+        i for i, line in enumerate(lines[:14])
+        if re.search(r"\bfinancial results\s+for\b", " ".join(line.split()), re.I)
+        and re.search(r"\b(?:standalone|consolidated)\b", " ".join(line.split()), re.I)
+    ]
+    if not titles:
+        titles = [i for i, line in enumerate(lines[:14])
+                  if re.search(r"\bfinancial results\s+for\b", " ".join(line.split()), re.I)]
     embedded = False
     if not titles and filing.results_candidate and not scanned:
         titles = [i for i, line in enumerate(lines[:60]) if re.fullmatch(
@@ -910,6 +1012,17 @@ def verify_nse_filing(listing, filing: Filing, *, fetch=fetch_exchange_pdf):
                 summaries.extend(release_findings(layout, index + 1, listing, filing, digest))
         if not any(finding.observations for finding in findings):
             findings.extend(summaries)
+        if filing.results_candidate and sum(bool(finding.observations) for finding in findings) < 2:
+            for index in range(2, min(len(pages), 5)):
+                layout = pages[index].extract_text(extraction_mode="layout")
+                try:
+                    recovered = corroborated_current_quarter(content, layout, index + 1, listing, filing, digest)
+                except OCRUnavailable:
+                    break
+                if len(recovered) >= 2:
+                    findings.extend(recovered)
+                    notes.append("Current-quarter figures agree across two OCR reads.")
+                    break
         if filing.results_candidate and scanned_pages and sum(bool(finding.observations) for finding in findings) < 2:
             try:
                 recovered = scanned_results_findings(content, listing, filing, digest, scanned_pages)

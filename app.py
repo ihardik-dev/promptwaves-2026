@@ -46,6 +46,7 @@ from nse_discovery import (
     competing_news_names, discover_filings, latest_equity_report, read_equity_report, search_news,
 )
 from nse_filing_evidence import verify_nse_filing
+from yahoo_debate import fallback_packet
 from practice_shock import correction_document, review_feed, sample_rumour
 from paper_portfolio import DRAWDOWN_LIMIT
 from portfolio_forecasts import PORTFOLIO_UNIVERSE, build_forecast_portfolio
@@ -979,6 +980,13 @@ def render_nse_debate(listing, refresh):
         with st.spinner("Checking the available filings and selecting verified evidence…"):
             checks = tuple((filing, check_nse_attachment(listing, filing)) for filing in active_filings)
         packet = prepare_debate(checks)
+        packet, used_yahoo = fallback_packet(
+            packet, listing, datetime.now(IST), load_bars=forecast_bars,
+        )
+        if used_yahoo:
+            st.session_state[f"nse_yahoo_fallback:{listing.symbol}"] = True
+        else:
+            st.session_state.pop(f"nse_yahoo_fallback:{listing.symbol}", None)
         unavailable = {filing.url for filing, check in checks if check.unavailable}
         if unavailable:
             packet = replace(packet, limitations=(*packet.limitations, "Some NSE attachments were unavailable."))
@@ -1015,6 +1023,8 @@ def render_nse_debate(listing, refresh):
         return None
 
     review = history.review(listing.symbol, collect, generate if api_key else None)
+    if st.session_state.get(f"nse_yahoo_fallback:{listing.symbol}"):
+        st.info("NSE filings yielded fewer than two structured findings. This debate uses dated Yahoo Finance quarterly financials or market data.")
     saved = review.saved
     if review.status == "unavailable":
         st.warning("Fresh evidence could not be fully checked. Showing the last verified debate."
