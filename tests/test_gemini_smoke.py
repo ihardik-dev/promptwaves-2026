@@ -27,7 +27,7 @@ class GeminiSmokeTests(unittest.TestCase):
         send.assert_called_once()
         request = send.call_args.args[0]
         self.assertIn(b"Net profit fell 3%", request.data)
-        self.assertNotIn(b"b04-", request.data)
+        self.assertNotIn(b"a17-call", request.data)
         self.assertNotIn(b"fake-test-key", request.data)
         self.assertNotIn("fake-test-key", request.full_url)
         self.assertEqual(request.get_header("X-goog-api-key"), "fake-test-key")
@@ -39,7 +39,7 @@ class GeminiSmokeTests(unittest.TestCase):
                 run_smoke("fake-test-key")
 
     def test_net_profit_claim_with_wrong_company_citation_is_rejected(self):
-        with patch("gemini_client.urlopen", return_value=self.response(citation_id="b04-results")):
+        with patch("gemini_client.urlopen", return_value=self.response(citation_id="other-results")):
             with self.assertRaisesRegex(ValueError, "does not match"):
                 run_smoke("fake-test-key")
 

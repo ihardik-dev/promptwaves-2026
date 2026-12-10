@@ -73,7 +73,7 @@ def write_checkpoint(path, saved):
 def run_debate(api_key, progress=None, *, checkpoint=None, snapshot=None, generate=None):
     practice = analyze("A17") if snapshot is None else snapshot
     if practice["dataset"] != "Fictional practice data" or practice["company"] not in PRACTICE_COMPANIES:
-        raise ValueError("The debate currently supports the fictional practice companies.")
+        raise ValueError("The offline practice debate supports the A17 fixture.")
     if generate is None:
         generate = generate_json
     facts = {fact_id(fact): fact for fact in practice["facts"]}
@@ -245,9 +245,7 @@ def main():
     parser.add_argument("--restart", action="store_true", help="Start over and discard any saved turns.")
     args = parser.parse_args()
     api_key = read_key(parser, args.prompt_key)
-    checkpoint = CHECKPOINT_PATH if args.company == "A17" else CHECKPOINT_PATH.with_name(
-        f"debate-{args.company.lower()}.json"
-    )
+    checkpoint = CHECKPOINT_PATH
 
     def run():
         if args.restart:

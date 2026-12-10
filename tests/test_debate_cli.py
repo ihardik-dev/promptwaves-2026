@@ -69,7 +69,6 @@ class DebateTests(unittest.TestCase):
             citation = report["evidence"][evidence_id]
             self.assertEqual(documents[citation["document_id"]][slice(*citation["span"])], citation["quote"])
         for call in send.call_args_list:
-            self.assertNotIn(b"b04-results", call.args[0].data)
             self.assertNotIn(b"a17-call", call.args[0].data)
 
     def test_rejects_false_profit_claim_with_correct_document_before_judge(self):
@@ -79,8 +78,12 @@ class DebateTests(unittest.TestCase):
                 run_debate("fake-test-key")
         self.assertEqual(generate.call_count, 2)
 
-    def test_another_company_debates_with_its_own_upside_and_downside_facts(self):
-        snapshot = analyze("B04")
+    def test_debate_handles_profit_growth_alongside_lower_revenue(self):
+        revised = self.practice["documents"][0] | {
+            "id": "revised-results",
+            "text": "Revenue fell 4% year over year. Net profit rose 8% year over year.",
+        }
+        snapshot = analyze("A17", documents=[revised])
         revenue, profit = snapshot["facts"]
 
         def claim(fact):
@@ -98,7 +101,7 @@ class DebateTests(unittest.TestCase):
             debate = run_debate("fake-test-key", snapshot=snapshot)
         for call in generate.call_args_list:
             self.assertNotIn("a17-results", call.args[1])
-            self.assertIn("b04-results", call.args[1])
+            self.assertIn("revised-results", call.args[1])
         self.assertEqual(debate["openings"][0]["claim"]["metric"], "Net profit")
         self.assertEqual(debate["openings"][1]["claim"]["metric"], "Revenue")
         self.assertIn("Profit rose despite lower revenue", debate["judge"]["thesis"])

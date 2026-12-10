@@ -14,7 +14,12 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(doc["text"][slice(*fact["span"])], fact["quote"])
 
     def test_cutoff_and_company_isolation(self):
-        self.assertFalse(analyze("B04", 18)["documents"])
+        baseline = analyze("A17")
+        results = baseline["documents"][0]
+        other_results = results | {"id": "other-results", "company": "OTHER", "day": 19}
+        documents = [*baseline["documents"], other_results]
+        self.assertFalse(analyze("OTHER", 18, documents=documents)["documents"])
+        self.assertEqual(analyze("A17", documents=documents), baseline)
         self.assertEqual(len(analyze("A17", 18)["facts"]), 2)
         with self.assertRaises(ValueError):
             analyze("A17", 21)

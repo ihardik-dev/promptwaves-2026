@@ -7,41 +7,5 @@
     "passage": "Amended quarterly results, paragraph 1",
     "supersedes": "a17-results",
     "text": "Revenue rose 12% year over year. Net profit fell 7% year over year."
-  },
-  "B04": {
-    "id": "b04-results-amendment",
-    "company": "B04",
-    "day": 20,
-    "kind": "results",
-    "passage": "Amended quarterly results, paragraph 2",
-    "supersedes": "b04-results",
-    "text": "Revenue fell 2% year over year. Net profit fell 4% year over year."
-  },
-  "C12": {
-    "id": "c12-results-amendment",
-    "company": "C12",
-    "day": 20,
-    "kind": "results",
-    "passage": "Amended quarterly results, paragraph 1",
-    "supersedes": "c12-results",
-    "text": "Revenue rose 9% year over year. Net profit rose 8% year over year."
-  },
-  "D28": {
-    "id": "d28-results-amendment",
-    "company": "D28",
-    "day": 20,
-    "kind": "results",
-    "passage": "Amended quarterly results, paragraph 1",
-    "supersedes": "d28-results",
-    "text": "Revenue fell 6% year over year. Net profit fell 15% year over year."
-  },
-  "E43": {
-    "id": "e43-results-amendment",
-    "company": "E43",
-    "day": 20,
-    "kind": "results",
-    "passage": "Amended quarterly results, paragraph 1",
-    "supersedes": "e43-results",
-    "text": "Revenue rose 4.5% year over year. Net profit rose 2.1% year over year."
   }
 }

@@ -8,13 +8,7 @@ from pathlib import Path
 
 DOCUMENTS = Path(__file__).parent / "data" / "practice" / "documents.json"
 CUTOFF = 20
-PRACTICE_COMPANIES = {
-    "A17": "Consumer goods",
-    "B04": "Industrials",
-    "C12": "Technology",
-    "D28": "Energy",
-    "E43": "Healthcare",
-}
+PRACTICE_COMPANIES = {"A17": "Consumer goods"}
 RESULT = re.compile(r"(Revenue|Net profit) (rose|fell) (\d+(?:\.\d+)?)% year over year\.")
 
 

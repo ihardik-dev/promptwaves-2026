@@ -29,15 +29,9 @@ class PracticeShockTests(unittest.TestCase):
         self.assertIn("Net profit fell 3%", debate["judge"]["thesis"])
         self.assertTrue(all(id_.startswith("a17-results:") for id_ in debate["evidence"]))
 
-    def test_each_company_uses_only_its_own_filing_and_correction(self):
-        self.assertEqual(set(PRACTICE_COMPANIES), {"A17", "B04", "C12", "D28", "E43"})
-        for company in PRACTICE_COMPANIES:
-            with self.subTest(company=company):
-                baseline = analyze(company)
-                scenario = review_feed("", company=company, use_correction=True)
-                self.assertEqual(scenario["baseline"], baseline)
-                self.assertEqual({doc["company"] for doc in scenario["updated"]["documents"]}, {company})
-                expected = f"{company.lower()}-results"
-                self.assertEqual({fact["source"] for fact in baseline["facts"]}, {expected})
-                self.assertEqual({fact["source"] for fact in scenario["updated"]["facts"]},
-                                 {f"{expected}-amendment"})
+    def test_only_a17_is_registered_for_the_offline_baseline(self):
+        self.assertEqual(set(PRACTICE_COMPANIES), {"A17"})
+        with self.assertRaisesRegex(ValueError, "Unknown practice company"):
+            analyze("OTHER")
+        with self.assertRaisesRegex(ValueError, "Unknown practice company"):
+            review_feed("", company="OTHER", use_correction=True)

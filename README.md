@@ -7,7 +7,7 @@
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-The demo opens on Reliance Industries. Select **HDFC Bank**, **Tata Consultancy Services**, **Bharti Airtel**, or **Hindustan Unilever** to see their own dated filings, results, earnings-call transcripts and forecast tab. Reliance also shows its last verified matched trading date with NIFTY 50. The local forecast tab can show the dated closing price and share volume. The hosted view links to source documents and keeps Yahoo prices, volumes and derived results local.
+The demo opens with NSE company search and the paper portfolio. The hosted view links to source documents and keeps Yahoo prices, volumes and derived results local.
 
 Use **Search NSE companies** to find a company by name or ticker in the NSE main-board equity directory. Selecting a result checks NSE announcements from the past 30 days, the completed NSE equity bhavcopy, and Google News headlines from the past 14 days in parallel. Each panel reports its own availability. News results are leads.
 
@@ -32,10 +32,6 @@ With a free-tier server-side `GEMINI_API_KEY`, select **Analyst debate → Run l
 In **Market shock**, load an example or paste up to three supported claims, one per line, then select **Verify and rerun**. All real companies check supported repo-rate claims against the [RBI policy resolutions](https://www.rbi.org.in/Scripts/Annualpolicy.aspx) and show separate implications for the selected company. HDFC Bank checks its CEO handover, TCS checks the registered Crash Dynamics announcement and corroborates it against Mistral’s publication, Bharti Airtel checks its rights-call reminder, and Hindustan Unilever checks its director commission ballot notice. The company examples are limited to those registered announcements. Reliance checks commercial-paper repayments against the issuer’s [Notices](https://www.ril.com/investors/resource-center/notices) and the registered December 1 GST penalty against its [exchange disclosure](https://www.ril.com/sites/default/files/2026-12/RIL_SE_011226.pdf#page=1).
 
 Paste instructions or unrelated claims alongside an example to test a mixed feed. The app checks supported lines independently, excludes unsupported material, and updates the thesis only for accepted evidence. The price-history forecast stays fixed during the comparison. The GST verifier covers one registered disclosure. Other event types such as acquisitions require a separate verification path.
-
-Use the company selector to try the five fictional companies A17, B04, C12, D28, and E43. Each has its own filing, scenario and registered correction. On A17, the correction revises net profit from a 3% decline to a 7% decline. The neutral practice forecast stays fixed until there is a validated forecast model.
-
-Set `GEMINI_API_KEY` in the server environment to enable fresh model calls for practice companies and the Reliance and Airtel live filing checks. The A17 baseline includes a recorded debate. Fictional filing evidence and feed review work without a key for all five.
 
 ## Watchlist forecasts and judging
 
@@ -69,7 +65,7 @@ Connect GitHub in [Streamlit Community Cloud](https://share.streamlit.io), then 
 | Python version (Advanced settings) | `3.14`, the version tested locally |
 | App URL | Any available subdomain, for example `promptwaves-2026` |
 
-Streamlit installs the root `requirements.txt` and reads the white theme in `.streamlit/config.toml`. Leave Secrets blank for the practice demo. To enable fresh Gemini runs later, add `GEMINI_API_KEY` in Streamlit's app settings.
+Streamlit installs the root `requirements.txt` and reads the white theme in `.streamlit/config.toml`. To enable NSE analyst debates, add `GEMINI_API_KEY` in Streamlit's app settings.
 
 If Streamlit cannot see the private GitHub repository, grant it access from Streamlit's Linked accounts settings. Once deployed, make the app public in Sharing for judging and open the app URL in a signed-out browser to verify access. [Streamlit deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy)
 
@@ -87,10 +83,9 @@ This calls Gemini 3.1 Flash-Lite using only the fictional A17 results passage. I
 
 ```powershell
 python debate_cli.py --prompt-key
-python debate_cli.py --company B04 --prompt-key
 ```
 
-The debate uses only the selected fictional company's quarterly results. It makes seven Gemini calls before retries: three openings, three replies, and one judgment. The upside, downside, and risk roles respond to identified openings. The judge selects which evidence gets the most weight, which objection to preserve, and what further evidence could change the view.
+The CLI uses the A17 quarterly results fixture. It makes seven Gemini calls before retries: three openings, three replies, and one judgment. The upside, downside, and risk roles respond to identified openings. The judge selects which evidence gets the most weight, which objection to preserve, and what further evidence could change the view.
 
 The CLI shows progress in the terminal and writes the complete result as JSON. Every fact has a document ID, passage label, exact quote and character span. Python validates the model's numeric claims and renders the result using verified facts and selected reasoning options. An unsupported claim stops the run before the judge sees it. Real market data stays in the separate market CLI.
 
