@@ -98,7 +98,7 @@ def prepare_debate(checks: tuple[tuple[Filing, FilingCheck], ...]) -> DebatePack
     baseline = None
     if results:
         latest, baseline, rows = max(results, key=lambda pair: (
-            pair[0], len(pair[2]) >= 2,
+            len(pair[2]) >= 2, pair[0],
             pair[1].category.strip().casefold() not in {"press release", "media release"}, pair[1].published,
         ))
         primary_keys = tuple(rows)[:MAX_FINANCIAL_ROWS]
@@ -110,6 +110,8 @@ def prepare_debate(checks: tuple[tuple[Filing, FilingCheck], ...]) -> DebatePack
             and any(item.ended == latest and item.period in periods for item in rows[key].observations)
         ]
         entries.extend(financial_entry(baseline, rows[key]) for key in (*primary_keys, *extra_keys[:2]))
+        if any(period > latest for period, _, _ in results):
+            limitations.append("Newer results had only one verified row. The debate uses the latest period with enough verified figures.")
         if any(filing.results_candidate and filing.published > baseline.published
                and filing.published.date() > baseline.published.date()
                and not any(row.observations for row in check.findings) for filing, check in ordered):

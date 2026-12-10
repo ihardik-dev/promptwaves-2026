@@ -53,14 +53,17 @@ def enum(values):
     return {"type": "string", "enum": list(values)}
 
 
-def request_turn(generate, api_key, prompt, choices):
+def request_turn(generate, api_key, prompt, choices, *, argument=False):
     fields = {name: enum(values) for name, values in choices.items()}
-    fields["question"] = {"type": "string"}
-    response = generate(api_key, prompt + "\n" + QUESTION_RULE, fields)
+    field = "argument" if argument else "question"
+    fields[field] = {"type": "string"}
+    response = generate(api_key, prompt if argument else prompt + "\n" + QUESTION_RULE, fields)
     if not isinstance(response, dict) or response.keys() != fields.keys():
         raise ValueError("The model did not return the expected debate fields.")
     if any(response[key] not in values for key, values in choices.items()):
         raise ValueError("The model returned a debate choice outside the verified evidence.")
+    if argument:
+        return response
     question = response["question"]
     if not isinstance(question, str) or len(question) > 220 or not re.fullmatch(
         r"(?:What|Which|When|How|Would|Could|Does|Do|Is|Are|Can) [A-Za-z ,.'’&()\-]+\?", question,
@@ -69,6 +72,19 @@ def request_turn(generate, api_key, prompt, choices):
         # The citation and decision fields have already passed validation.
         response["question"] = None
     return response
+
+
+def year_over_year(finding):
+    """Compute growth only from matching, positive-base reporting periods."""
+    if not finding.observations:
+        return None
+    current = max(finding.observations, key=lambda item: (item.ended, item.period == "Quarter ended"))
+    prior = next((item for item in finding.observations
+                  if (item.ended.year, item.ended.month, item.period, item.scope, item.unit)
+                  == (current.ended.year - 1, current.ended.month, current.period, current.scope, current.unit)), None)
+    if prior is None or prior.amount <= 0:
+        return None
+    return f"{(current.amount / prior.amount - 1):+.1%} year over year"
 
 
 def nearby_evidence(anchor, candidates, *, radius):
@@ -99,26 +115,66 @@ def run_live_debate(api_key, company, findings=(), *, packet=None, generate=None
     if packet:
         context += (
             "Compare like reporting periods and scopes. Do not infer causes from the evidence gaps. "
+            "Write argument as one or two declarative sentences that interpret your cited evidence. "
+            "State what the comparison shows and why it matters. No questions or copied filing rows. "
+            "Use no raw numerals. To include a growth figure, copy its token, such as {E1}, exactly "
+            "from a cited finding with a growth_token. The app inserts the verified calculation. "
+            "Use only the selected evidence, any selected supporting evidence, and the cited evidence "
+            "in the opposing argument when replying. Keep interpretation distinct from reported facts. "
             f"Coverage limitations: {' '.join(packet.limitations) or 'None recorded.'}\n"
         )
 
-    def ask(prompt, ids, choices, *, extra_id=None):
+    growth = {key: value for key, finding in evidence.items() if (value := year_over_year(finding))}
+    used_arguments = set()
+
+    def ask(prompt, ids, choices, *, extra_id=None, opposing_ids=(), finalize=True):
         if packet:
             facts = {
                 id_: {"published": packet_entries[id_].filing.published.date().isoformat(),
                       "finding": evidence[id_].statement}
                 for id_ in ids
             }
+            for id_, fact in facts.items():
+                observations = evidence[id_].observations
+                if observations:
+                    fact["reported_figures"] = [
+                        f"{item.scope} {item.period} {item.ended.isoformat()}: {item.reported_value} {item.unit}"
+                        for item in observations
+                    ]
+                if id_ in growth:
+                    fact.update(growth_token="{" + id_ + "}", growth=growth[id_])
         else:
             facts = {id_: evidence[id_].statement for id_ in ids}
         additional = ""
         if extra_id:
             extra = json.dumps({extra_id: packet_entries[extra_id].context}, ensure_ascii=False)
             additional = f"Verified context for the requested ID: {extra}\n"
-        return request_turn(
-            generate, api_key, context + f"Verified facts: {json.dumps(facts, ensure_ascii=False)}\n"
-            + additional + prompt, choices,
-        )
+        full_prompt = context + f"Verified facts: {json.dumps(facts, ensure_ascii=False)}\n" + additional + prompt
+        turn = request_turn(generate, api_key, full_prompt, choices, argument=bool(packet))
+        if not packet or (not finalize and turn.get("request_context") != "none"):
+            return turn
+        for attempt in range(2):
+            primary = turn.get("evidence_id") or turn["evidence_pair"].split("/")[0]
+            cited = tuple(dict.fromkeys((primary, turn.get("supporting_id", "none"), *opposing_ids)))
+            cited = tuple(key for key in cited if key != "none")
+            raw = turn["argument"]
+            if isinstance(raw, str):
+                tokens = re.findall(r"\{(E\d+)\}", raw)
+                prose = re.sub(r"\{E\d+\}", "", raw)
+                normalized = " ".join(re.findall(r"\w+", raw.casefold()))
+                if (normalized and len(raw) <= 500 and not re.search(r"[?\d{}]", prose)
+                        and not re.match(r"\s*(what|which|when|how|would|could|does|do|is|are|can)\b", prose, re.I)
+                        and normalized not in used_arguments
+                        and all(key in cited and key in growth for key in tokens)):
+                    used_arguments.add(normalized)
+                    turn["argument"] = re.sub(r"\{(E\d+)\}", lambda match: growth[match[1]], raw).strip()
+                    turn["citation_ids"] = cited
+                    return turn
+            if attempt == 0:
+                turn = request_turn(generate, api_key, full_prompt + "\nRewrite with a distinct, declarative "
+                                    "argument. Use growth tokens only from the evidence you cite.",
+                                    choices, argument=True)
+        raise ValueError("The model did not return a distinct, cited argument.")
 
     if packet:
         initial_ids = tuple(evidence)
@@ -141,11 +197,13 @@ def run_live_debate(api_key, company, findings=(), *, packet=None, generate=None
         progress(f"{role.title()} opening")
         prompt = f"Act as the {role} analyst. {brief} Select a key evidence ID and stance."
         choices = {"evidence_id": initial_ids, "stance": STANCES}
+        if packet:
+            choices["supporting_id"] = ("none", *initial_ids)
         if neighbors:
             opening = ask(
                 prompt + " If an ambiguity could change your stance, set request_context to the ID "
                 "whose nearby evidence you need. Otherwise set request_context to none.",
-                initial_ids, {**choices, "request_context": ("none", *neighbors)},
+                initial_ids, {**choices, "request_context": ("none", *neighbors)}, finalize=False,
             )
             requested = opening.pop("request_context")
             extra = neighbors.get(requested)
@@ -165,6 +223,18 @@ def run_live_debate(api_key, company, findings=(), *, packet=None, generate=None
         opening = openings[target]
         ids = tuple(dict.fromkeys((*initial_ids, *expanded.get(role, ()), opening["evidence_id"])))
         choices = tuple(id_ for id_ in ids if id_ != opening["evidence_id"])
+        if packet:
+            opposing_ids = opening["citation_ids"]
+            own = openings[role]["evidence_id"]
+            fresh = tuple(key for key in choices if key not in opposing_ids and key != own)
+            replies[role] = ask(
+                f"As the {role} analyst, respond directly to this {target} argument: "
+                f"{json.dumps(opening['argument'])}. Its citations are {opposing_ids}. "
+                "Explain specifically what you challenge, qualify, or concede and why. "
+                "If evidence is limited, concede the supported point and explain its limit.",
+                ids, {"evidence_id": fresh or choices, "reply": REPLIES}, opposing_ids=opposing_ids,
+            )
+            continue
         replies[role] = ask(
             f"As the {role} analyst, {ROLES[role]} Reply to {target}'s opening. "
             f"Their evidence ID was {opening['evidence_id']} and stance was {opening['stance']}. "
@@ -193,7 +263,8 @@ def run_live_debate(api_key, company, findings=(), *, packet=None, generate=None
             uncertainties.append("What financial impact could the disclosed event have?")
         judge = ask(
             judge_prompt + "Choose evidence_pair as the decision evidence ID and objection analyst separated by /. "
-            "Select the most consequential unanswered question from uncertainty.",
+            "Explain why the selected evidence carries more weight or why the objection changes the decision. "
+            "Select the remaining evidence gap from uncertainty.",
             initial_ids, {"evidence_pair": tuple(pairs), "decision": DECISIONS, "uncertainty": uncertainties},
         )
         judge["evidence_id"], judge["strongest_objection"] = pairs[judge.pop("evidence_pair")]

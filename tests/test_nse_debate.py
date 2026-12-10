@@ -44,6 +44,16 @@ def checked(source, *findings):
 
 
 class NSEPacketTests(unittest.TestCase):
+    def test_uses_older_verified_baseline_when_latest_period_has_one_row(self):
+        older, newer = filing(5), filing(7)
+        packet = prepare_debate((
+            checked(older, row(older, "consolidated", 6), row(older, "consolidated", 6, "profit after tax")),
+            checked(newer, row(newer, "consolidated", 9)),
+        ))
+        self.assertEqual(packet.baseline, older)
+        self.assertEqual(len(packet.entries), 2)
+        self.assertTrue(any("Newer results had only one verified row" in note for note in packet.limitations))
+
     def test_extra_financial_rows_are_capped_deduplicated_and_sent_to_gemini(self):
         source = filing(5)
         packet = prepare_debate((checked(source, *(
@@ -62,18 +72,46 @@ class NSEPacketTests(unittest.TestCase):
 
         def generate(_, prompt, fields):
             prompts.append(prompt)
-            return {name: field.get("enum", ["What drove the change?"])[0] for name, field in fields.items()}
+            return {name: field.get("enum", [f"The filing supports case {chr(96 + len(prompts))}."])[0]
+                    for name, field in fields.items()}
 
         run_live_debate("fake-test-key", "Example", packet=packet, generate=generate)
         self.assertEqual(len(prompts), 7)
         self.assertIn("Consolidated profit after tax", prompts[0])
         self.assertIn("Consolidated total expenses", prompts[0])
+        self.assertIn("+29.9% year over year", prompts[0])
 
         duplicate = prepare_debate((checked(
             source, row(source, "consolidated", 9, "net profit"),
             row(source, "consolidated", 9, "profit after tax"),
         ),))
         self.assertEqual(len(duplicate.entries), 1)
+
+    def test_rewrites_questions_and_duplicate_turns_with_cited_growth(self):
+        source = filing(5)
+        packet = prepare_debate((checked(
+            source, row(source, "consolidated", 9), row(source, "consolidated", 9, "profit after tax"),
+        ),))
+        arguments = iter((
+            "How much did revenue grow?",
+            "Revenue increased {E1}, supporting growth.",
+            "Revenue increased {E1}, supporting growth.",
+            "The revenue gain alone leaves profitability open.",
+            "The results leave the drivers of the change unclear.",
+            "Reported profit growth answers part of the profitability objection.",
+            "The sales gain leaves the durability of profit growth open.",
+            "The filing establishes the direction of growth for the reported period.",
+            "The reported growth supports an improved view of the quarter.",
+        ))
+
+        def generate(_, _prompt, fields):
+            return {name: next(arguments) if name == "argument" else field["enum"][0]
+                    for name, field in fields.items()}
+
+        debate = run_live_debate("test-key", "Example", packet=packet, generate=generate)
+        self.assertIn("+29.9% year over year", debate["openings"]["upside"]["argument"])
+        self.assertEqual(debate["openings"]["upside"]["citation_ids"], ("E1",))
+        self.assertIn("profitability open", debate["openings"]["downside"]["argument"])
 
     def test_live_debate_falls_back_mid_run_without_replaying_completed_turns(self):
         source = filing(5)
@@ -86,7 +124,8 @@ class NSEPacketTests(unittest.TestCase):
             models.append(model)
             if len(models) in (2, 3):
                 raise HTTPError("", 503 if len(models) == 2 else 429, "", {}, None)
-            return {name: field.get("enum", ["What drove the change?"])[0] for name, field in fields.items()}
+            return {name: field.get("enum", [f"The filing supports case {chr(96 + len(models))}."])[0]
+                    for name, field in fields.items()}
 
         with patch("live_filing_debate.generate_json", side_effect=generate):
             debate = run_live_debate("fake-test-key", "Example", packet=packet)
@@ -154,10 +193,10 @@ class NSEPacketTests(unittest.TestCase):
             prompts.append(prompt)
             for marker in ("https://", "full PDF table text", "untrusted text"):
                 self.assertNotIn(marker, prompt)
-            response = {name: field["enum"][0] for name, field in fields.items() if name != "question"}
+            response = {name: field["enum"][0] for name, field in fields.items() if name != "argument"}
             if "request_context" in fields and len(prompts) == 1:
                 response["request_context"] = "E2"
-            response["question"] = "What would clarify the impact?"
+            response["argument"] = f"The evidence supports case {chr(96 + len(prompts))}."
             return response
 
         debate = run_live_debate("test-key", "Example", packet=packet, generate=generate)
@@ -171,6 +210,7 @@ class NSEPacketTests(unittest.TestCase):
         self.assertEqual(debate["evidence"][judge["evidence_id"]].url, f"{baseline.url}#page=2")
         self.assertNotEqual(judge["evidence_id"], debate["replies"][judge["strongest_objection"]]["evidence_id"])
         self.assertIn("financial performance", judge["uncertainty"])
+        self.assertIn(debate["openings"]["downside"]["argument"], prompts[4])
 
         def fabricated(_, _prompt, fields):
             return {**{name: schema.get("enum", ["What would clarify the impact?"])[0]

@@ -46,6 +46,41 @@ def table(scope, unit, cells=("(123.45)", "234.50", "1,23,456.70")):
 
 
 class NSEFilingEvidenceTests(unittest.TestCase):
+    def test_damaged_comparison_date_keeps_only_verified_current_quarter(self):
+        annex = "\n".join((
+            LISTING.name,
+            "Standalone financial results for the quarter and half year ended September 30, 2026",
+            "In crore",
+            placed("", ("Quarter ended", "Half year ended"), (74, 110)),
+            placed("Particulars", ("30.09.2026", "39.09.2025", "30.09.2026")),
+            placed("Total income (1)+(2)", ("123.45", "100.00", "250.00")),
+            placed("Interest expended", ("20.00", "15.00", "40.00")),
+        ))
+        financial = [fact for fact in self.verify(annex).findings if fact.observations]
+        self.assertEqual(len(financial), 2)
+        self.assertEqual([fact.observations[0].amount for fact in financial],
+                         [Decimal("123.45"), Decimal("20.00")])
+        for fact in financial:
+            self.assertEqual(len(fact.observations), 1)
+            self.assertEqual(fact.observations[0].ended, date(2026, 9, 30))
+            self.assertEqual(fact.observations[0].unit, "crore (currency unspecified)")
+        conflicting = annex.replace("September 30, 2026", "June 30, 2026")
+        self.assertFalse(any(fact.observations for fact in self.verify(conflicting).findings))
+
+    def test_dated_release_highlights_use_only_current_quarter_money_figures(self):
+        release = Filing(FILING.published, "Press Release", FILING.url, True)
+        page = (
+            f"{LISTING.name} reported its consolidated financial results for the quarter ending September 30, 2026.\n\n"
+            "Highlights of the Quarter Ended September 30, 2026\n\n"
+            "• Q2 Revenue at ₹73,188 crore; Growth 11.2%\n"
+            "• Net Profit at ₹13,884 crore | Net Margin at 19.0%\n\n"
+            "Subsidiary Revenue at ₹200 crore."
+        )
+        facts = [fact for fact in self.verify(page, filing=release).findings if fact.observations]
+        self.assertEqual([fact.observations[0].amount for fact in facts],
+                         [Decimal("73188"), Decimal("13884")])
+        self.assertTrue(all(fact.observations[0].scope == "consolidated" for fact in facts))
+
     def test_results_release_preserves_parent_scope_and_ignores_subsidiary(self):
         release = Filing(FILING.published, "Press Release", FILING.url, True)
         highlights = (

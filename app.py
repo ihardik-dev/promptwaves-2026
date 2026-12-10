@@ -7,31 +7,37 @@ import json
 import os
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
+import pandas as pd
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
 from debate_cli import replay_practice_debate, run_debate
 from company_announcements import review_company_announcement
+from company_snapshot import fetch_roce, fetch_snapshot
 from company_sources import COMPANIES, local_forecast_path
 from desk import PRACTICE_COMPANIES, analyze
 from fact_check import fact_id, results_summary
 from forecast_cli import HORIZON, METHOD, forecast_bars, report_for_company
 from forecast_shocks import BASELINE_WEIGHT, RBI_HIKES, ShockForecast, forecast_after_hike, forecast_after_move, latest_verified_hike
 from live_filing_debate import RESPONDS_TO, run_live_debate
+from market_cli import fetch_daily_bars
 from market_sources import (
     BENCHMARK,
+    DAY,
     EQUITY,
     EXCHANGE_FILING_PAGE,
     FILING_MAX_AGE_DAYS,
     IST,
+    REGULAR_CLOSE_READY,
     Instrument,
     latest_expected_session,
     session_freshness,
 )
-from nse_directory import Listing, NSE_EQUITY_PAGE, RESULT_LIMIT, load_equity_directory, search_equities
+from nse_directory import EQUITY_CSV, Listing, NSE_EQUITY_PAGE, RESULT_LIMIT, load_equity_directory, search_equities
 from nifty_moves import SHARP_MOVE, nifty_moves
 from nse_debate import prepare_debate
 from nse_debate_history import DebateHistory, evidence_rows
@@ -58,7 +64,7 @@ SESSION_LABELS = {
     "calendar_conflict": "Date conflicts with the NSE calendar",
     "latest_expected_close": "Latest expected close",
 }
-RESEARCH_TABS = ("Evidence", "Analyst debate", "Forecast", "Market shock", "Paper portfolio", "Feed")
+RESEARCH_TABS = ("General info", "Evidence", "Analyst debate", "Forecast", "Market shock", "Paper portfolio", "Feed")
 
 
 def format_change(fact):
@@ -247,8 +253,9 @@ def render_shock(company, scenarios):
         st.rerun()
 
 
-def render_research_citation(finding):
-    st.caption(f"[{finding.citation}]({finding.url})")
+def render_research_citation(finding, *, label_prefix=""):
+    label = f"{label_prefix} · {finding.citation}" if label_prefix else finding.citation
+    st.caption(f"[{label}]({finding.url})")
 
 
 def research_gemini_key():
@@ -263,49 +270,38 @@ def research_gemini_key():
 
 def render_verified_debate(debate):
     ledger = debate["evidence"]
-    st.caption(f"Live Gemini debate · {debate['model']} · Facts verified by the desk")
+    cited = set()
+    st.caption(f"Live Gemini debate · {debate['model']} · Figures from verified filings")
+
+    def show_citations(ids):
+        for evidence_id in ids:
+            cited.add(evidence_id)
+            render_research_citation(ledger[evidence_id], label_prefix=evidence_id)
+
     for role, opening in debate["openings"].items():
         reply = debate["replies"][role]
         with st.expander(f"{role.title()} analyst", expanded=True):
-            fact = ledger[opening["evidence_id"]]
             st.markdown(f"**Opening · {opening['stance'].capitalize()}**")
-            st.markdown(fact.statement)
-            render_research_citation(fact)
-            if opening["question"]:
-                st.text(opening["question"])
-            response = ledger[reply["evidence_id"]]
+            st.text(opening["argument"])
+            show_citations(opening["citation_ids"])
             st.markdown(f"**Reply to {RESPONDS_TO[role]} · {reply['reply'].capitalize()}**")
-            st.markdown(response.statement)
-            render_research_citation(response)
-            if reply["question"]:
-                st.text(reply["question"])
-            extra = debate.get("expanded_context", {}).get(role, ())
-            if extra:
-                st.caption("Additional filing context reviewed")
-                for evidence_id in extra:
-                    render_research_citation(ledger[evidence_id])
+            st.text(reply["argument"])
+            show_citations(reply["citation_ids"])
     judge = debate["judge"]
     with st.container(border=True):
         st.subheader("Judge’s decision")
         st.markdown(f"**{judge['decision'].capitalize()}**")
-        st.caption("Evidence carrying the most weight")
-        fact = ledger[judge["evidence_id"]]
-        st.markdown(fact.statement)
-        render_research_citation(fact)
+        st.text(judge["argument"])
+        show_citations(judge["citation_ids"])
         objection = judge["strongest_objection"]
-        st.markdown(f"**Strongest objection · {objection.title()} analyst**")
-        objection_reply = debate["replies"][objection]
-        objection_fact = ledger[objection_reply["evidence_id"]]
-        st.markdown(objection_fact.statement)
-        if objection_reply["question"]:
-            st.text(objection_reply["question"])
-        render_research_citation(objection_fact)
-        if judge.get("uncertainty"):
-            st.markdown("**What’s still uncertain**")
-            st.text(judge["uncertainty"])
-        elif judge["question"]:
-            st.markdown("**What would change the view**")
-            st.text(judge["question"])
+        st.caption(f"Strongest objection · {objection.title()} analyst’s reply")
+        st.markdown("**What’s still uncertain**")
+        st.text(judge["uncertainty"])
+    with st.expander("Verified figures and passages cited in this debate"):
+        for evidence_id, fact in ledger.items():
+            if evidence_id in cited:
+                st.text(f"{evidence_id} · {fact.statement}")
+                render_research_citation(fact)
 
 
 def render_reliance_shock(now):
@@ -366,7 +362,7 @@ def render_shock_claims(outcomes, *, corroboration_url=None):
 
 
 def live_shock_baseline(ticker):
-    saved = nse_debate_history().latest(ticker)
+    saved = nse_debate_history(format_version=2).latest(ticker)
     if saved is None:
         return ""
     judge = saved.debate["judge"]
@@ -898,7 +894,7 @@ def check_nse_attachment(listing, filing):
 
 
 @st.cache_resource
-def nse_debate_history():
+def nse_debate_history(format_version):
     return DebateHistory()
 
 
@@ -965,7 +961,7 @@ def render_nse_filing_preview(listing, filings):
 def render_nse_debate(listing, refresh):
     st.subheader("NSE analyst debate")
     st.caption("Uses the latest verified financial results and up to two newer material updates.")
-    history = nse_debate_history()
+    history = nse_debate_history(format_version=2)
     previous = history.latest(listing.symbol)
     api_key = research_gemini_key()
     if not api_key and previous is None:
@@ -1261,12 +1257,99 @@ def refresh_nse_evidence(listing):
         check_nse_attachment.clear(listing, filing)
 
 
+@st.cache_data(ttl="15m", max_entries=128, show_spinner=False)
+def company_price_history(symbol, cutoff):
+    start = (pd.Timestamp(cutoff) - pd.DateOffset(years=1)).date()
+    try:
+        bars = fetch_daily_bars(symbol, 10, start=start, end=cutoff + DAY)
+    except Exception:
+        return {}
+    return {day: close for day, (close, _) in bars.items() if day <= cutoff}
+
+
+cached_company_snapshot = st.cache_data(ttl="15m", max_entries=128, show_spinner=False)(fetch_snapshot)
+cached_company_roce = st.cache_data(ttl="1h", max_entries=128, show_spinner=False)(fetch_roce)
+
+
+def render_company_price_history(listing, history, instrument):
+    st.subheader("Price history")
+    months = {"1Y": 12, "6M": 6, "3M": 3, "1M": 1}
+    selected = st.segmented_control("Price range", list(months), default="1Y",
+                                    key=f"price_range:{listing.symbol}") or "1Y"
+    if not history:
+        st.info("Price history unavailable.")
+        return
+    end = max(history)
+    start = (pd.Timestamp(end) - pd.DateOffset(months=months[selected])).date()
+    chart = pd.DataFrame(
+        [(day.isoformat(), history[day]) for day in sorted(history) if start <= day <= end],
+        columns=["Session", "Close (₹)"],
+    )
+    st.echarts_chart(
+        {
+            "dataset": {"source": chart},
+            "tooltip": {"trigger": "axis"},
+            "xAxis": {"type": "category"},
+            "yAxis": {"type": "value", "scale": True},
+            "series": [{"type": "line", "showSymbol": len(chart) == 1,
+                        "encode": {"x": "Session", "y": "Close (₹)"}}],
+        },
+        height=360,
+        alt=f"{listing.name} daily closing prices in rupees from {chart.iloc[0, 0]} to {end:%Y-%m-%d}",
+    )
+    st.caption(f"Through {end:%d %b %Y} · [Yahoo Finance closing history]({instrument.source_url})")
+
+
+def render_company_general_info(listing, now):
+    instrument = Instrument(f"{listing.symbol}.NS", listing.name, "INR")
+    expected = latest_expected_session(now)
+    cutoff = expected or (now.date() if now.time() >= REGULAR_CLOSE_READY else now.date() - DAY)
+    metrics_col, chart_col = st.columns((1, 2))
+    with chart_col, st.skeleton(height=410):
+        history = company_price_history(instrument.symbol, cutoff)
+        render_company_price_history(listing, history, instrument)
+    with metrics_col, st.skeleton(height=410):
+        st.subheader("Company snapshot")
+        metrics = cached_company_snapshot(instrument.symbol)
+        roce = cached_company_roce(instrument.symbol, now.date())
+        session = max(history, default=None)
+        close = history.get(session)
+        high, low = metrics.get("fiftyTwoWeekHigh"), metrics.get("fiftyTwoWeekLow")
+        market_cap = metrics.get("marketCap")
+        face, book = listing.face_value, metrics.get("bookValue")
+        pe = metrics.get("trailingPE")
+        yield_ = metrics.get("trailingAnnualDividendYield")
+        roe = metrics.get("returnOnEquity")
+        rows = {
+            "Market cap": f"₹{market_cap / 10_000_000:,.2f} crore" if market_cap and market_cap > 0 else None,
+            "Latest close": f"₹{close:,.2f}" if close is not None else None,
+            "52-week high / low": f"₹{high:,.2f} / ₹{low:,.2f}" if high and low and high >= low > 0 else None,
+            "Trailing P/E": f"{pe:.2f}×" if pe is not None and pe > 0 else None,
+            "Book value per share": f"₹{book:,.2f}" if book is not None else None,
+            "Trailing dividend yield": f"{yield_:.2%}" if yield_ is not None and yield_ >= 0 else None,
+            "ROCE": f"{roce[0]:.2%}" if roce else None,
+            "ROE": f"{roe:.2%}" if roe is not None else None,
+            "Face value": f"₹{face:,.2f}" if face is not None else None,
+        }
+        st.table({label: value or "Unavailable" for label, value in rows.items()}, border="horizontal")
+        if session:
+            freshness = SESSION_LABELS[session_freshness(session, expected)]
+            st.caption(f"Close on {session:%d %b %Y} · {freshness}")
+        yahoo = f"https://finance.yahoo.com/quote/{quote(instrument.symbol)}/"
+        st.caption(f"Metrics from [Yahoo Finance]({yahoo}) · Face value from the [NSE equity list]({EQUITY_CSV})")
+        if roce:
+            st.caption(f"ROCE for year ended {roce[1]:%d %b %Y}. Annual EBIT ÷ (year-end assets − current liabilities).")
+
+
 def render_nse_research(listing, now):
     st.title(listing.name)
     st.caption(f"NSE · {listing.symbol}")
-    evidence, debate, forecast, shock, portfolio, feed = st.tabs(
+    general, evidence, debate, forecast, shock, portfolio, feed = st.tabs(
         RESEARCH_TABS, key=f"nse_research_tabs:{listing.symbol}", on_change="rerun",
     )
+    if general.open:
+        with general:
+            render_company_general_info(listing, now)
     with evidence:
         refresh = st.button("Refresh NSE evidence", key=f"refresh_nse:{listing.symbol}")
         if refresh:

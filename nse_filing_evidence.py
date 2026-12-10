@@ -31,31 +31,35 @@ MONTH = r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y
 DAY = r"\d{1,2}(?:st|nd|rd|th)?"
 WORD_DATE = rf"(?:(?:{MONTH}) {DAY}|{DAY} (?:{MONTH})),? +\d{{4}}"
 DATE_TEXT = rf"(?:{WORD_DATE}|\d{{1,2}}[./-]\d{{1,2}}[./-]\d{{4}}|\d{{4}}-\d{{2}}-\d{{2}})"
+TABLE_SHORT_DATE = re.compile(rf"\b(\d{{1,2}}-(?:{MONTH})-)(\d{{2}})(?!\d)", re.I)
 DATE_MATCH = re.compile(rf"(?<!\w){DATE_TEXT}(?!\w)", re.I)
 DATE_FIELD = re.compile(rf"(?:(?P<label>Date(?:d)?)(?:\s*[:.-]\s*|\s+))?(?P<date>{DATE_TEXT})[.]?", re.I)
 SYMBOL = re.compile(r"\b(?P<label>(?:NSE\s+)?(?:Scrip|Trading|Stock)\s+Symbol|Symbol|Stock Code)"
                     r"\s*[:=-]\s*(?P<symbol>[A-Z0-9&-]+)", re.I)
 EXCHANGE = re.compile(r"National\s+Stock\s+Exchange|\bNSE\s+Limited\b", re.I)
-PERIOD = re.compile(r"\b(quarter|three months|3 months|half[ -]year|six months?|6 months|nine months|financial year|year)\s+ended\b", re.I)
+PERIOD = re.compile(r"\b(quarter|three months|3 months|half[ -]year|six months?|6 months|nine months|financial year|year)\s+end\s*ed\b", re.I)
 PERIOD_LABELS = {
     "three months": "Quarter ended", "3 months": "Quarter ended",
     "six months": "Half year ended", "six month": "Half year ended", "6 months": "Half year ended",
-    "half-year": "Half year ended", "financial year": "Year ended",
+    "half-year": "Half year ended", "financial year": "Year ended", "twelve months": "Year ended",
 }
-UNIT = re.compile(r"(?:₹|INR\b|\bRs\.?)\s*(?:in\s+)?(crore|lakh|lac|million|thousand)s?\b", re.I)
+UNIT = re.compile(r"(?:₹|INR\b|\bRs\.?|\bRupees\b)\s*(?:in\s+)?(crore|lakh|lac|million|thousand)s?\b", re.I)
 NUMBER = re.compile(r"(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?")
 METRICS = {
-    r"revenue from operations|revenues": "Revenue from operations",
+    r"(?:total )?revenue from operations|revenues": "Revenue from operations",
     r"total income": "Total income",
     r"(?:net )?profit\s*(?:/\s*\(loss\)|/\s*loss)?\s+after tax|PAT": "Profit after tax",
     r"total expenses": "Total expenses",
     r"finance costs?": "Finance costs",
     r"operating profit": "Operating profit",
+    r"interest earned": "Interest earned",
+    r"interest expended": "Interest expended",
+    r"operating expenses": "Operating expenses",
     r"net profit \(before non-controlling interests\)": "Net profit before non-controlling interests",
 }
 ROW_LABEL = re.compile(
     r"^(?:(?:[0-9]{1,2}|[IVX]{1,5}|[a-z])(?:[.)]|\s)\s*)?"
-    rf"(?P<metric>{'|'.join(METRICS)})(?:\s*\([\d\s+\-IVX]+\))?$",
+    rf"(?P<metric>{'|'.join(METRICS)})(?:\s*\+?\s*\([\d\s+\-IVXabcd]+\))*$",
     re.I,
 )
 COMPLETION = re.compile(rf"\bthe Company has completed the Transaction on ({DATE_TEXT})\b", re.I)
@@ -80,7 +84,7 @@ RELEASE_TABLE_SECTION = re.compile(
 )
 RELEASE_METRICS = (
     r"net sales|(?:consolidated )?revenue(?: from operations)?|net profit|profit after tax|PAT|total income|operating income"
-    r"|total expenses|operating profit|finance costs"
+    r"|total expenses|operating profit|finance costs|EBITDA|EBIT"
 )
 RELEASE_AMOUNT = re.compile(
     rf"^(?P<label>{RELEASE_METRICS})\s+(?:stood at\s+|at\s+)?"
@@ -88,6 +92,20 @@ RELEASE_AMOUNT = re.compile(
 )
 RELEASE_QUARTER_DATE = re.compile(rf"\bquarter(?: and half[ -]year)? ended\s+({DATE_TEXT})", re.I)
 RELEASE_UNIT = re.compile(r"\((?:₹|INR|Rs\.?)?\s*Cr\.?\s*\)", re.I)
+RELEASE_HEADLINE = re.compile(
+    rf"^(?P<scope>consolidated|standalone) (?:financial )?results for (?:the )?quarter ended "
+    rf"(?P<end>{DATE_TEXT})[.:]?$", re.I,
+)
+HEADLINE_AMOUNT = re.compile(
+    rf"^(?:(?:highest ever|record|quarterly)\s+)*(?P<label>{RELEASE_METRICS}|gross revenue)"
+    r"\s+(?:(?:stood|hits new high)\s+)?(?:at|of)\s+"
+    r"(?:₹|INR|Rs\.?)\s*(?P<value>[\d,.]+)\s*(?P<scale>crore|million|lakh)s?\b(?:,.*)?$", re.I,
+)
+RELEASE_NARRATIVE_AMOUNT = re.compile(
+    rf"\b(?P<label>Revenue from operations|Revenue|Operating EBITDA|EBITDA|Profit After Tax|PAT|Net Profit)\b"
+    r"(?:(?!\b(?:from|versus|compared|prior)\b|[₹;]|\b(?:Rs\.?|INR)\s*\d|\.\s)[^\n]){0,55}?"
+    r"(?:₹|INR|Rs\.?)\s*(?P<value>[\d,.]+)\s*(?P<scale>crores?|Cr\b|millions?|lakhs?)\b", re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -123,7 +141,7 @@ def parse_date(text):
     normalized = re.sub(r"(\d)(?:st|nd|rd|th)\b", r"\1", text, flags=re.I)
     normalized = re.sub(r"\bSept\b", "Sep", normalized.replace(",", ""), flags=re.I)
     normalized = " ".join(normalized.split())
-    for format_ in ("%B %d %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y", "%Y-%m-%d",
+    for format_ in ("%B %d %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y", "%Y-%m-%d", "%d-%b-%Y",
                     "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%Y"):
         day = read_date(normalized, format_)
         if day:
@@ -132,7 +150,8 @@ def parse_date(text):
 
 
 def normalized_name(text):
-    return re.sub(r"\bltd\b", "limited", " ".join(re.findall(r"\w+", text.casefold().replace("&", " and "))))
+    plain = "".join(char for char in normalize("NFKD", text) if not re.match(r"[\u0300-\u036f]", char))
+    return re.sub(r"\bltd\b", "limited", " ".join(re.findall(r"\w+", plain.casefold().replace("&", " and "))))
 
 
 def names_issuer(layout, name):
@@ -140,7 +159,7 @@ def names_issuer(layout, name):
     for line in layout.splitlines():
         for part in re.split(r" {3,}", line.strip()):
             heading = normalized_name(part).removeprefix("for ")
-            if heading == issuer or heading.startswith(issuer + " formerly known as "):
+            if heading in (issuer, issuer + " consolidated", issuer + " standalone") or heading.startswith(issuer + " formerly known as "):
                 return True
     return False
 
@@ -151,11 +170,23 @@ def cover_identity(layout, listing, continuation=""):
     symbols = {match["symbol"].upper() for match in SYMBOL.finditer(layout)
                if match["label"].casefold() != "stock code" or not match["symbol"].isdigit()}
     if symbols and symbols != {listing.symbol}:
-        return False
+        # Multi-exchange covers can list several instruments alongside the EQ ticker.
+        return names_issuer(layout, listing.name) and bool(re.search(
+            rf"\bNSE\s+(?:SYMBOL\s*[:=-]\s*)?{re.escape(listing.symbol)}(?=\s*[,;])",
+            layout, re.I,
+        ))
     # A signature or letterhead ties the name to the sender, rather than a company
     # merely mentioned in the subject or body.
     if names_issuer(layout, listing.name):
         return True
+    exchange_code = re.search(
+        rf"\b(?:NSE\s+(?:SCRIP\s+)?CODE|CODE)\s*[:=-]\s*{re.escape(listing.symbol)}(?![\w&-])",
+        layout, re.I,
+    )
+    issuer = normalized_name(listing.name)
+    for candidate in (layout, continuation):
+        if exchange_code and re.search(rf"\bboard of directors of {re.escape(issuer)}\b", normalized_name(candidate)):
+            return True
     # A multi-page cover letter can carry the sender's signature on page two.
     # Require the exact exchange symbol from page one as independent evidence.
     signature = f"for {normalized_name(listing.name)}"
@@ -179,7 +210,12 @@ def cover_dates(layout, *, continuation=False):
             body = True
         # Standalone dates above the subject and explicitly labeled signing dates.
         parts = [part.strip() for part in re.split(r" {3,}", line) if part.strip()]
+        if len(parts) > 1:
+            parts.append(line.strip())
         for part in parts:
+            part = normalize("NFKC", part).strip(" \u200b\ufeff")
+            part = re.sub(r"\s+,", ",", part)
+            part = re.sub(r"(?<=\b20\d)\s+(?=\d$)", "", part)
             match = DATE_FIELD.fullmatch(" ".join(part.split()))
             if match and (not body or match["label"]):
                 day = parse_date(match["date"])
@@ -188,7 +224,41 @@ def cover_dates(layout, *, continuation=False):
     return dates
 
 
+def current_quarter_columns(header, title):
+    """Keep the clearly labeled current quarter when comparison headers are damaged."""
+    match = re.search(rf"\bquarter(?:(?!ended).){{0,35}}ended\s+({DATE_TEXT})", title, re.I)
+    if not match or (ended := parse_date(match[1])) is None:
+        return None
+    for index, line in enumerate(header):
+        if not re.search(r"\bParticulars\b", line, re.I):
+            continue
+        period_rows = header[max(0, index - 2):index + 3]
+        quarters = [m for row in period_rows for m in PERIOD.finditer(row)]
+        if not quarters and index + 2 < len(header):
+            quarters = list(PERIOD.finditer(" ".join(
+                row.strip().split("  ")[0] for row in header[index + 1:index + 3]
+            )))
+        if not quarters or quarters[0][1].lower() not in {"quarter", "three months", "3 months"}:
+            continue
+        for date_index in range(index, min(index + 4, len(header))):
+            dates = list(DATE_MATCH.finditer(header[date_index]))
+            if len(dates) >= 2 and parse_date(dates[0][0]) == ended:
+                first, second = dates[:2]
+                return date_index, PeriodColumn(first.start() - 6, first.end(), ended, "Quarter ended"), second.start()
+    return None
+
+
+def deduplicate_cover_line(line):
+    words = line.split()
+    midpoint = len(words) // 2
+    if midpoint and words[:midpoint] == words[midpoint:]:
+        return " ".join(words[:midpoint])
+    return line
+
+
 def cover_issue(cover, continuation, listing, published):
+    cover = "\n".join(map(deduplicate_cover_line, cover.splitlines()))
+    continuation = "\n".join(map(deduplicate_cover_line, continuation.splitlines()))
     if not cover_identity(cover, listing, continuation):
         return "The PDF cover did not confirm the selected issuer."
     dates = cover_dates(cover)
@@ -269,6 +339,94 @@ def financial_columns(header):
             columns = tuple(PeriodColumn(start, end, ended, period)
                             for (start, end, ended), period in zip(dates, layouts[0]) if ended is not None)
             return line_number, columns
+    return stacked_financial_columns(header)
+
+
+def stacked_financial_columns(header):
+    """Read dates below Particulars, including vertically split date and period labels."""
+    for index, line in enumerate(header):
+        if not re.search(r"\bParticulars\b", line, re.I):
+            continue
+        for date_index in range(index + 1, min(index + 5, len(header))):
+            date_line = header[date_index]
+            dates = [(m.start(), m.end(), parse_date(m[1] + "20" + m[2]))
+                     for m in TABLE_SHORT_DATE.finditer(date_line)]
+            period_lines = header[max(0, index - 1):date_index]
+            if not dates and date_index + 1 < len(header):
+                months = list(re.finditer(rf"\b(?:{MONTH})\b", date_line, re.I))
+                tails = list(re.finditer(r"\b\d{1,2},? +\d{4}\b", header[date_index + 1]))
+                if len(months) >= 2 and len(months) == len(tails) and all(
+                    abs(month.start() - tail.start()) <= 10 for month, tail in zip(months, tails)
+                ):
+                    dates = [(tail.start(), tail.end(), parse_date(f"{month[0]} {tail[0]}"))
+                             for month, tail in zip(months, tails)]
+                    if not all(ended for _, _, ended in dates):
+                        continue
+                    # Some pdf text layers drift horizontally across the header.
+                    # Require a complete vertical label for each date and align
+                    # value cells to the audit-status row immediately below.
+                    cells = [re.split(r" {2,}", row.strip()) for row in period_lines[-3:]]
+                    if cells and cells[0][0].casefold() == "particulars":
+                        cells[0] = cells[0][1:]
+                    audit = list(re.finditer(r"\b(?:Unaudited|Audited)\b", header[date_index + 2], re.I)
+                                 ) if date_index + 2 < len(header) else []
+                    if len(cells) != 3 or any(len(row) != len(dates) for row in cells) or len(audit) != len(dates):
+                        continue
+                    columns = []
+                    for label, status, (_, _, ended) in zip(zip(*cells), audit, dates):
+                        match = PERIOD.search(" ".join(label))
+                        if not match:
+                            break
+                        name = match[1].lower()
+                        columns.append(PeriodColumn(status.start() - 6, status.end(), ended,
+                                                    PERIOD_LABELS.get(name, name.capitalize() + " ended")))
+                    if len(columns) == len(dates) and len(set((c.ended, c.period) for c in columns)) == len(columns):
+                        return date_index + 1, tuple(columns)
+                continue
+            if dates and all(ended for _, _, ended in dates):
+                # Reuse the grouped column validation after reassembling the header.
+                group_line = header[index - 1] if index else ""
+                if re.search(r"\byear\s*$", group_line, re.I) and re.search(r"\bEnded\s*$", line, re.I):
+                    group_line += " Ended"
+                # Place expanded dates without shifting adjacent columns.
+                grid = [" "] * (len(date_line) + 3)
+                grid[:11] = "Particulars"
+                for start, _, ended in dates:
+                    grid[start:start + 10] = ended.isoformat()
+                result = financial_columns([group_line, "".join(grid)])
+                if result:
+                    return date_index, result[1]
+    return individually_labeled_columns(header)
+
+
+def individually_labeled_columns(header):
+    """Read headers that print a period above each separate date column."""
+    particulars = next((i for i, row in enumerate(header) if re.search(r"\bParticulars\b", row, re.I)), None)
+    if particulars is None:
+        return None
+    labels = r"quarter|(?:three|3|six|6|twelve|12) months?|half[ -]year|year"
+    for index in range(max(1, particulars - 1), min(particulars + 5, len(header))):
+        dates = list(DATE_MATCH.finditer(header[index]))
+        if len(dates) < 2:
+            continue
+        spans = [(item.start(), item.end(), parse_date(item[0])) for item in dates]
+        if not all(ended for _, _, ended in spans):
+            continue
+        for label_index in range(max(0, index - 3), index):
+            groups = list(re.finditer(rf"\b({labels})(?:\s+ended)?\b", header[label_index], re.I))
+            if len(groups) != len(spans):
+                continue
+            endings = list(re.finditer(r"\bended\b", header[label_index + 1], re.I)) if label_index + 1 < index else []
+            if not all("ended" in group[0].casefold() for group in groups) and len(endings) != len(spans):
+                continue
+            if any(abs((group.start() + group.end()) / 2 - (start + end) / 2) > 10
+                   for group, (start, end, _) in zip(groups, spans)):
+                continue
+            columns = tuple(PeriodColumn(start, end, ended, PERIOD_LABELS.get(
+                group[1].casefold(), group[1].capitalize() + " ended",
+            )) for group, (start, end, ended) in zip(groups, spans))
+            if len({(column.ended, column.period) for column in columns}) == len(columns):
+                return index, columns
     return None
 
 
@@ -390,8 +548,49 @@ def release_findings(layout, page, listing, filing, digest, *, scanned=False):
         or re.search(rf"\bNSE\s*:\s*{re.escape(listing.symbol)}(?![\w&-])", " ".join(lines[:30]), re.I)
     )
     findings = []
+    if intro_names_issuer:
+        findings.extend(release_quarter_narrative(layout, page, filing, digest, published))
     for index, line in enumerate(lines):
         text = " ".join(line.split())
+        headline = RELEASE_HEADLINE.fullmatch(text)
+        if headline and (ended := parse_date(headline["end"])) and 0 <= (published - ended).days <= FILING_MAX_AGE_DAYS:
+            # The exchange cover has already identified the issuer. The headline
+            # explicitly binds the adjacent highlights to one scope and quarter.
+            for row, raw in enumerate(lines[index + 1:index + 12], index + 1):
+                exact = " ".join(raw.split()).lstrip("●•▪–- ")
+                if re.search(r"\bfinancial highlights\b", exact, re.I):
+                    break
+                match = HEADLINE_AMOUNT.fullmatch(exact)
+                if match and (amount := read_amount(match["value"])) is not None:
+                    obs = FinancialObservation(amount, match["value"], f"₹ {match['scale'].lower()}",
+                                               "Quarter ended", ended, headline["scope"].lower())
+                    findings.append(release_finding(filing, digest, page, row, exact, match["label"], (obs,)))
+        quarter_heading = re.fullmatch(r"(Consolidated|Standalone) Financial Highlights (Q[1-4]\s*FY\s*\d{2,4}):?", text, re.I)
+        if quarter_heading and intro_names_issuer and (quarter := FISCAL_QUARTER.search(quarter_heading[2])):
+            ended = fiscal_quarter_end(quarter)
+            if ended and 0 <= (published - ended).days <= FILING_MAX_AGE_DAYS:
+                for row, raw in enumerate(lines[index + 1:index + 9], index + 1):
+                    if raw.strip().endswith(":"):
+                        break
+                    for match in RELEASE_NARRATIVE_AMOUNT.finditer(" ".join(raw.split())):
+                        if (amount := read_amount(match["value"])) is not None:
+                            scale = match["scale"].casefold().removesuffix("s")
+                            unit = "₹ crore" if scale == "cr" else f"₹ {scale}"
+                            obs = FinancialObservation(amount, match["value"], unit, "Quarter ended", ended,
+                                                       quarter_heading[1].lower())
+                            findings.append(release_finding(filing, digest, page, row, match[0], match["label"], (obs,)))
+        if text.casefold() == "key financial highlights" and intro_names_issuer and len(stated_dates) == 1:
+            ended = next(iter(stated_dates))
+            if ended is not None and 0 <= (published - ended).days <= FILING_MAX_AGE_DAYS:
+                for row, raw in enumerate(lines[index + 1:index + 12], index + 1):
+                    exact = " ".join(raw.split())
+                    match = re.fullmatch(
+                        rf"[●•▪]\s*(?P<label>{RELEASE_METRICS}):\s*INR\s*"
+                        r"(?P<value>[\d,.]+)\s*(?:Mn|million)\b.*", exact, re.I,
+                    )
+                    if match and (amount := read_amount(match["value"])) is not None:
+                        obs = FinancialObservation(amount, match["value"], "₹ million", "Quarter ended", ended, "unspecified")
+                        findings.append(release_finding(filing, digest, page, row, exact, match["label"], (obs,)))
         table_heading = RELEASE_TABLE_SECTION.fullmatch(text)
         if table_heading and intro_names_issuer:
             findings.extend(release_table_rows(
@@ -432,6 +631,51 @@ def release_findings(layout, page, listing, filing, digest, *, scanned=False):
                 lines, index, page, filing, digest, scope, published, stated_dates, scanned=scanned,
             ))
     return tuple(findings)
+
+
+def release_quarter_narrative(layout, page, filing, digest, published):
+    """Read the first results paragraph or explicitly dated highlights."""
+    paragraphs = index_passages((layout,))
+    for index, paragraph in enumerate(paragraphs[:-1]):
+        if index >= 12:
+            break
+        intro = re.search(
+            rf"\b(consolidated|standalone) financial results\b[^.]{{0,120}}?\bquarter\b"
+            rf"[^.]{{0,48}}?\b(?:ended|ending)\s+({DATE_TEXT})", paragraph.text, re.I,
+        )
+        if intro is None or (ended := parse_date(intro[2])) is None:
+            continue
+        if not 0 <= (published - ended).days <= FILING_MAX_AGE_DAYS:
+            continue
+        result = paragraphs[index + 1]
+        scope = intro[1].lower()
+        text = result.text
+        heading = re.match(rf"Highlights of the Quarter Ended ({DATE_TEXT})\b", text, re.I)
+        if heading and parse_date(heading[1]) != ended:
+            continue
+        if not heading and not re.match(r"^For Q[1-4]\b", text, re.I):
+            continue
+        if heading and not text[heading.end():].strip() and index + 2 < len(paragraphs):
+            result = paragraphs[index + 2]
+            text = result.text
+        if heading:
+            snippets = (re.sub(r"^\s*Q[1-4]\s+", "", part) for part in re.split(r"[•●▪]", text))
+            matches = (match for part in snippets if (match := RELEASE_NARRATIVE_AMOUNT.match(part.strip())))
+        else:
+            matches = RELEASE_NARRATIVE_AMOUNT.finditer(text)
+        findings, seen = [], set()
+        for match in matches:
+            metric = match["label"].casefold()
+            if metric in seen:
+                break
+            seen.add(metric)
+            if (amount := read_amount(match["value"])) is not None:
+                scale = match["scale"].casefold().removesuffix("s")
+                unit = "₹ crore" if scale == "cr" else f"₹ {scale}"
+                obs = FinancialObservation(amount, match["value"], unit, "Quarter ended", ended, scope)
+                findings.append(release_finding(filing, digest, page, result.position, match[0], match["label"], (obs,)))
+        return tuple(findings)
+    return ()
 
 
 def release_finding(filing, digest, page, row, text, label, observations):
@@ -525,25 +769,43 @@ def table_findings(layout, page, listing, filing, digest, *, scanned=False):
         header = [re.sub(r"\b(\d{1,2}\.\d{1,2}):(\d{4})\b", r"\1.\2", line)
                   for line in header]
     header_result = financial_columns(header)
-    if header_result is None:
+    current_only = current_quarter_columns(header, lines[title]) if header_result is None else None
+    if header_result is None and current_only is None:
         return (), (f"Page {page} · The financial table’s reporting periods could not be matched to its columns.",)
-    header_line, columns = header_result
-    scales = {match[1].lower() for line in header[:header_line] for match in UNIT.finditer(line)}
-    if len(scales) != 1:
+    header_line = header_result[0] if header_result else current_only[0]
+    unit_lines = (*lines[max(0, title - 1):title], *header[:header_line])
+    scales = {match[1].lower() for line in unit_lines for match in UNIT.finditer(line)}
+    unmarked = {match[1].lower() for line in header[:header_line] if (match := re.fullmatch(
+        r"\s*\(?\s*(?:[a-z2{]{1,2}\s+)?(?:in\s+)?(crore|lakh|million)s?(?:[)}l])?\s*", line, re.I,
+    ))}
+    if not scales and len(unmarked) == 1:
+        unit = f"{unmarked.pop()} (currency unspecified)"
+    elif len(scales) == 1:
+        scale = scales.pop()
+        unit = "₹ lakh" if scale == "lac" else f"₹ {scale}"
+    else:
         return (), (f"Page {page} · The financial table’s currency and unit could not be confirmed.",)
-    scale = scales.pop()
-    unit = "₹ lakh" if scale == "lac" else f"₹ {scale}"
     body = lines[title + header_line + 2:]
     findings, notes = [], []
     for position, line in enumerate(body):
         # A row ordinal can occupy its own column to the left of the label.
-        label = re.sub(r"^\s*(?:\([a-z]\)|(?:\d{1,2}|[IVX]{1,5}|[a-z])[.)]?)\s{2,}", "", line.strip())
+        label = re.sub(r"^\s*(?:\([a-z]\)|\[[a-z]\]|(?:\d{1,2}|[IVX]{1,5}|[a-z])[.,)]?)\s+", "", line.strip())
         label = re.split(r" {2,}", label, maxsplit=1)[0]
+        label = re.sub(r"\s*\(Refer Note \d+[)}]$", "", label, flags=re.I)
         match = ROW_LABEL.fullmatch(" ".join(label.split()))
         if not match:
             continue
         metric = next(name for pattern, name in METRICS.items() if re.fullmatch(pattern, match["metric"], re.I))
-        observations = observations_for_row(line, columns, unit, reporting_scope)
+        if header_result:
+            observations = observations_for_row(line, header_result[1], unit, reporting_scope)
+        else:
+            _, current, next_start = current_only
+            cells = [cell for cell in re.finditer(r"\S(?:.*?\S)?(?= {2,}|$)", line.rstrip())
+                     if current.start <= (cell.start() + cell.end()) / 2 < (current.center + next_start) / 2]
+            observations = ()
+            if len(cells) == 1 and (amount := read_amount(cells[0][0])) is not None:
+                observations = (FinancialObservation(amount, cells[0][0], unit, current.period,
+                                                     current.ended, reporting_scope),)
         if not observations or any(item.ended > filing.published.astimezone(IST).date() for item in observations):
             notes.append(f"Page {page} · {metric} was omitted because its values could not be matched to every dated column.")
             continue

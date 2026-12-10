@@ -3,6 +3,7 @@
 import csv
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from io import StringIO
 from pathlib import Path
 import re
@@ -22,6 +23,7 @@ RESULT_LIMIT = 12
 class Listing:
     symbol: str
     name: str
+    face_value: Decimal | None = None
 
     @property
     def label(self):
@@ -42,11 +44,17 @@ def parse_equity_list(content):
         raise ValueError("The NSE response did not contain an equity directory.")
 
     listings = {}
+    face_value_column = columns.get("FACE VALUE", "")
     for row in reader:
         symbol = (row[columns["SYMBOL"]] or "").strip().upper()
         name = " ".join((row[columns["NAME OF COMPANY"]] or "").split())
         if name and re.fullmatch(r"[A-Z0-9&-]{1,24}", symbol):
-            listings.setdefault(symbol, Listing(symbol, name))
+            try:
+                value = Decimal(row.get(face_value_column) or "")
+                face_value = value if value.is_finite() and value > 0 else None
+            except InvalidOperation:
+                face_value = None
+            listings.setdefault(symbol, Listing(symbol, name, face_value))
     if not listings:
         raise ValueError("The NSE equity directory contained no companies.")
     return tuple(listings.values())
