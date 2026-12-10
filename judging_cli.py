@@ -7,7 +7,7 @@ from pathlib import Path
 from statistics import mean
 from tempfile import NamedTemporaryFile
 
-from company_sources import COMPANIES, MACRO, local_forecast_path
+from company_sources import COMPANIES, local_forecast_path
 from forecast_cli import HORIZON, METHOD
 from market_sources import BENCHMARK, IST, REGULAR_CLOSE_READY, latest_expected_session
 
@@ -33,10 +33,9 @@ def freeze_reports(tickers, as_of, *, read_path=local_forecast_path, storage=LOC
             or report["horizon_sessions"] != HORIZON or not 0 <= probability <= 1
         ):
             raise ValueError(f"Refresh the current {ticker} forecast before locking it.")
-        documents = (*COMPANIES[ticker].evidence, *MACRO)
         predictions[ticker] = {
             "probability": probability,
-            "sources": [item.url for item in documents if item.visible(generated)],
+            "sources": [COMPANIES[ticker].instrument.source_url, BENCHMARK.source_url],
         }
     locked = {
         "locked_at_ist": as_of.isoformat(timespec="seconds"),

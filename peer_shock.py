@@ -9,7 +9,6 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from market_sources import IST
-from peer_debate import DEBATES
 from reliance_shock import ReviewedClaim, fetch_notice_source
 from shock_announcements import ANNOUNCEMENTS, PageText, review_rate
 
@@ -104,7 +103,7 @@ def check_event(event, fetch):
 
 
 def review_peer_shock(ticker, item, as_of, *, fetch=fetch_notice_source):
-    return review_shock_claims(item, as_of, event=EVENTS[ticker], cutoff=DEBATES[ticker].cutoff, fetch=fetch)
+    return review_shock_claims(item, as_of, event=EVENTS[ticker], fetch=fetch)
 
 
 def review_shock_claims(item, as_of, *, event=None, cutoff=None, fetch=fetch_notice_source):
@@ -159,4 +158,4 @@ def peer_shock_thesis(ticker, baseline, outcomes):
     accepted = {outcome.kind for outcome in outcomes if outcome.status == "accepted"}
     hike, cut = RATE_IMPACTS[ticker]
     impacts = {"corporate": EVENTS[ticker].impact, "repo_hike": hike, "repo_cut": cut}
-    return " ".join((baseline, *(text for kind, text in impacts.items() if kind in accepted)))
+    return " ".join(text for text in (baseline, *(text for kind, text in impacts.items() if kind in accepted)) if text)

@@ -14,18 +14,15 @@ import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
 from debate_cli import replay_practice_debate, run_debate
-from company_sources import COMPANIES, MACRO, local_forecast_path
+from company_sources import COMPANIES, local_forecast_path
 from desk import PRACTICE_COMPANIES, analyze
 from fact_check import fact_id, results_summary
 from forecast_cli import HORIZON, METHOD, forecast_bars, report_for_company
-from filing_research import FILING_FEEDS, refresh_company
 from live_filing_debate import RESPONDS_TO, run_live_debate
 from market_sources import (
     BENCHMARK,
     EQUITY,
     EXCHANGE_FILING_PAGE,
-    FILING_DATE,
-    FILING_LOCATOR,
     FILING_MAX_AGE_DAYS,
     IST,
     Instrument,
@@ -45,17 +42,12 @@ from paper_portfolio import DRAWDOWN_LIMIT
 from portfolio_forecasts import PORTFOLIO_UNIVERSE, build_forecast_portfolio
 from portfolio_risk import MAX_POSITION, MAX_SECTOR, MIN_CASH
 from portfolio_shocks import RULES as PAPER_SHOCK_RULES, ShockBook, apply_portfolio_shock
-from peer_debate import DEBATES
 from peer_shock import EVENTS, peer_shock_thesis, review_peer_shock, review_shock_claims
-from reliance_debate import SIGNALS, run_reliance_debate
 from reliance_shock import EXAMPLE, RUMOUR, review_reliance_shock, shock_thesis
-from research_feed import FEED_URL, fetch_regulatory_feed
 from shock_announcements import RATE_EXAMPLE, TAX_EXAMPLE
 
 
 STYLE = Path(__file__).with_name("frontend.css")
-RELIANCE_CHECK = Path(__file__).parent / "data" / "reliance_check.json"
-RELIANCE_DEBATE_CHECK = RELIANCE_CHECK.with_name("reliance_debate_check.json")
 SESSION_LABELS = {
     "unavailable": "Unavailable",
     "calendar_unverified": "Calendar freshness unknown",
@@ -252,162 +244,6 @@ def render_shock(company, scenarios):
         st.rerun()
 
 
-def render_reliance(now):
-    st.title("Reliance Industries")
-    st.caption("NSE · RELIANCE · Benchmark NIFTY 50")
-    evidence, debate, forecast, shock, portfolio, feed = st.tabs(
-        RESEARCH_TABS, key="watchlist_research_tab", on_change="rerun",
-    )
-    with evidence:
-        render_filing_discovery("RELIANCE")
-        render_reliance_evidence(now)
-        render_company_evidence(COMPANIES["RELIANCE"].evidence[1:], now, heading="Saved reference filings")
-    with debate:
-        render_reliance_debate(now)
-    with forecast:
-        render_company_forecast("RELIANCE", now)
-    with shock:
-        render_reliance_shock(now)
-    with portfolio:
-        render_paper_portfolio(now)
-    with feed:
-        render_research_feed("RELIANCE", now)
-
-
-def render_reliance_evidence(now):
-    try:
-        check = json.loads(RELIANCE_CHECK.read_text(encoding="utf-8-sig"))
-        checked_at = datetime.fromisoformat(check["checked_at_ist"]).astimezone(IST)
-        paired = date.fromisoformat(check["paired_session"]) if check["paired_session"] else None
-        sessions = {
-            symbol: date.fromisoformat(value) if value else None
-            for symbol, value in check["sessions"].items()
-        }
-        filing_verified = check["verified_filing_date"] == FILING_DATE.isoformat()
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        paired, sessions, filing_verified = None, {}, False
-        st.warning("The saved source check is unavailable. Open the original sources below.")
-    else:
-        st.caption(f"Sources last checked locally on {checked_at:%d %b %Y at %H:%M} IST")
-
-    market, filing = st.columns(2, gap="medium")
-    with market, st.container(border=True):
-        st.header("Market session")
-        expected = latest_expected_session(now)
-        if expected:
-            st.caption(f"Latest expected NSE close · {expected:%d %b %Y}")
-        if paired:
-            st.markdown(f"**Matched trading date · {paired:%d %b %Y}**")
-            status = session_freshness(paired, expected)
-            if status != "latest_expected_close":
-                st.warning(SESSION_LABELS[status])
-        else:
-            st.info("No shared trading date was verified in the saved check.")
-
-        for instrument, label in ((EQUITY, "Reliance"), (BENCHMARK, "NIFTY 50")):
-            session = sessions.get(instrument.symbol)
-            status = SESSION_LABELS[session_freshness(session, expected)]
-            session_text = f"{session:%d %b %Y} · " if session else ""
-            st.markdown(f"**{label} · {session_text}{status}**")
-            st.link_button(f"Open {label} price history", instrument.source_url)
-
-    with filing, st.container(border=True):
-        st.header("Filing evidence")
-        st.markdown("**Q2 FY27 results**")
-        st.caption(f"Published {FILING_DATE:%d %b %Y} by Reliance Industries Limited")
-        if not filing_verified:
-            st.warning("Filing passage verification is unavailable in the saved check.")
-        else:
-            st.markdown("Verified the location of the year-over-year gross revenue statement in the issuer’s results.")
-            if (now.date() - FILING_DATE).days > FILING_MAX_AGE_DAYS:
-                st.warning("Stale filing under the desk’s 120-day age limit.")
-        st.caption(FILING_LOCATOR)
-        st.link_button("Open filing on page 3 (SGX)", EXCHANGE_FILING_PAGE, type="primary")
-
-
-def render_reliance_debate(now):
-    if render_live_filing_debate("RELIANCE", now):
-        return
-    try:
-        debate = load_reliance_debate(now)
-    except (OSError, ValueError, TypeError, KeyError):
-        st.warning("The Reliance debate needs a verified check of all three filing signals.")
-        return
-
-    checked = debate["checked_at"]
-    st.caption(f"Q2 FY27 results · Filed {FILING_DATE:%d %b %Y} · Verified {checked:%d %b %Y at %H:%M} IST · Rules-based review")
-    if (now.date() - FILING_DATE).days > FILING_MAX_AGE_DAYS:
-        st.warning("Historical debate. The filing is past the desk’s 120-day age limit.")
-
-    for turn in debate["turns"]:
-        with st.expander(f"{turn['role']} analyst", expanded=True):
-            signal = SIGNALS[turn["evidence"]]
-            st.markdown(f"**{signal.metric} {signal.direction} year over year.** {turn['argument']}")
-            st.caption(f"[Open the {signal.metric.lower()} passage on page {signal.page}]({signal.url})")
-            reply_signal = SIGNALS[turn["reply_evidence"]]
-            st.markdown(f"**Reply to {turn['responds_to'].lower()}** · {turn['reply']}")
-            st.caption(f"[Source for reply · {reply_signal.metric.lower()}, page {reply_signal.page}]({reply_signal.url})")
-
-    with st.container(border=True):
-        st.subheader("Judge’s decision")
-        st.markdown(debate["thesis"])
-        st.caption(" · ".join(f"[{signal.metric}, page {signal.page}]({signal.url})" for signal in SIGNALS.values()))
-        st.markdown(f"**Strongest objection** · {debate['strongest_objection']}")
-        st.markdown(f"**What would change the view** · {debate['revision_trigger']}")
-        st.caption("EBITDA measures earnings before interest, taxes, depreciation and amortization.")
-
-
-@st.cache_data(ttl=900, max_entries=8, show_spinner=False)
-def check_company_filings(ticker):
-    return refresh_company(ticker, datetime.now(IST), live=True)
-
-
-def render_filing_discovery(ticker):
-    st.header("Live filing discovery")
-    st.caption(f"[Official issuer announcements]({FILING_FEEDS[ticker]})")
-    checks = st.session_state.setdefault("filing_checks", {})
-    verified = st.session_state.setdefault("verified_filings", {})
-    refresh = st.button("Refresh evidence", key=f"refresh_filing_{ticker}", type="primary")
-    if refresh:
-        check_company_filings.clear(ticker)
-    if refresh or ticker not in checks:
-        try:
-            with st.spinner("Checking the issuer’s announcement feed…"):
-                check = check_company_filings(ticker)
-        except (OSError, ValueError):
-            check = None
-        checks[ticker] = check
-        previous = verified.get(ticker)
-        if check and check.findings and (not previous or check.filing.published >= previous.filing.published):
-            verified[ticker] = check
-
-    latest = checks[ticker]
-    current = verified.get(ticker)
-    if latest is None:
-        st.warning("The issuer feed could not be checked.")
-    else:
-        st.caption(f"Issuer feed checked {latest.checked_at:%d %b %Y at %H:%M} IST")
-        if latest.warning:
-            st.warning(latest.warning)
-        elif not latest.recent:
-            st.info("The issuer feed returned no eligible dated filings.")
-        if latest.recent:
-            with st.expander("Recent filings from the issuer"):
-                for filing in latest.recent:
-                    st.link_button(f"{filing.published:%d %b %Y} · {filing.title}", filing.url)
-    if current:
-        if latest is None or latest.digest != current.digest:
-            st.info("Showing the last verified filing for this session.")
-        elif latest.recent[0].url != current.filing.url:
-            st.info("Newer listings did not yield verified findings. The debate uses the filing below.")
-        st.subheader("Verified filing evidence")
-        st.text(current.filing.title)
-        st.caption(f"Published {current.filing.published:%d %b %Y} · Checked {current.checked_at:%d %b %Y at %H:%M} IST")
-        for fact in current.findings:
-            st.markdown(fact.statement)
-            render_research_citation(fact)
-
-
 def render_research_citation(finding):
     st.caption(f"[{finding.citation}]({finding.url})")
 
@@ -420,46 +256,6 @@ def research_gemini_key():
         return str(st.secrets.get("GEMINI_API_KEY", "")).strip()
     except StreamlitSecretNotFoundError:
         return ""
-
-
-def render_live_filing_debate(ticker, now):
-    current = st.session_state.get("verified_filings", {}).get(ticker)
-    if not current:
-        return False
-    if (now.date() - current.filing.published).days > FILING_MAX_AGE_DAYS:
-        st.warning("The verified filing is outside the freshness window for a live debate.")
-        return False
-    if len(current.findings) < 2:
-        st.info("A live debate needs at least two verified findings from the filing.")
-        return False
-    st.caption(f"Fresh research input · Filing dated {current.filing.published:%d %b %Y}")
-    key = research_gemini_key()
-    if not key:
-        st.info("The new findings are ready. A server-side Gemini key is needed for a fresh debate. The dated baseline appears below.")
-        return False
-    snapshot_id = current.filing.url, current.digest
-    debates = st.session_state.setdefault("live_filing_debates", {})
-    saved = debates.get(ticker)
-    if (saved is None or saved[0] != snapshot_id) and st.button("Run live analyst debate", key=f"run_live_{ticker}"):
-        progress = st.empty()
-        try:
-            with st.spinner("Running the analyst roles and judge…"):
-                debate = run_live_debate(key, COMPANIES[ticker].instrument.name, current.findings,
-                                         progress=progress.caption)
-        except HTTPError as exc:
-            st.error(f"Gemini request failed (HTTP {exc.code}). The dated baseline appears below.")
-        except (OSError, ValueError, TypeError, KeyError):
-            st.error("Live debate could not be completed or verified. The dated baseline appears below.")
-        else:
-            saved = snapshot_id, debate
-            debates[ticker] = saved
-        finally:
-            progress.empty()
-    if not saved or saved[0] != snapshot_id:
-        return False
-
-    render_verified_debate(saved[1])
-    return True
 
 
 def render_verified_debate(debate):
@@ -509,11 +305,6 @@ def render_verified_debate(debate):
             st.text(judge["question"])
 
 
-def load_reliance_debate(now):
-    check = json.loads(RELIANCE_DEBATE_CHECK.read_text(encoding="utf-8-sig"))
-    return run_reliance_debate(check, now)
-
-
 def render_reliance_shock(now):
     st.header("Review a Reliance market shock")
     st.caption("Paste a claim or a short document. Use one dated claim per line. "
@@ -535,21 +326,14 @@ def render_reliance_shock(now):
         except ValueError as exc:
             st.warning(str(exc))
         else:
-            try:
-                baseline = load_reliance_debate(now)["thesis"]
-            except (OSError, KeyError, TypeError, ValueError):
-                baseline = None
-            st.session_state["reliance_shock_review"] = (baseline, outcomes)
+            st.session_state["reliance_shock_review"] = outcomes
             update_paper_shock(outcomes, now, "reliance_shock_review")
 
     if "reliance_shock_review" not in st.session_state:
         return
-    baseline, outcomes = st.session_state["reliance_shock_review"]
-    if baseline is None:
-        render_shock_claims(outcomes)
-        st.warning("The Reliance baseline is unavailable for the thesis comparison.")
-    else:
-        render_shock_results(baseline, shock_thesis(baseline, outcomes), outcomes)
+    outcomes = st.session_state["reliance_shock_review"]
+    baseline = live_shock_baseline("RELIANCE")
+    show_verified_shock(baseline, shock_thesis(baseline, outcomes).strip(), outcomes)
     render_paper_shock("reliance_shock_review")
 
 
@@ -573,6 +357,25 @@ def render_shock_claims(outcomes, *, corroboration_url=None):
             st.caption(f"[{label}{date_label}]({outcome.source_url})")
         if corroboration_url and outcome.status == "accepted" and outcome.kind == "corporate":
             st.caption(f"[Counterparty corroboration · Industrial validation section]({corroboration_url})")
+
+
+def live_shock_baseline(ticker):
+    saved = nse_debate_history().latest(ticker)
+    if saved is None:
+        return ""
+    judge = saved.debate["judge"]
+    finding = saved.debate["evidence"][judge["evidence_id"]]
+    return f"{judge['decision'].capitalize()}. {finding.statement}"
+
+
+def show_verified_shock(baseline, updated, outcomes, *, corroboration_url=None):
+    if baseline:
+        render_shock_results(baseline, updated, outcomes, corroboration_url=corroboration_url)
+    else:
+        render_shock_claims(outcomes, corroboration_url=corroboration_url)
+        if updated:
+            st.subheader("Research implications")
+            st.text(updated)
 
 
 def render_shock_results(baseline, updated, outcomes, *, corroboration_url=None):
@@ -735,105 +538,8 @@ def render_company_forecast(ticker, now, *, instrument=None, on_demand=False):
     st.caption("A small backtest gives limited evidence about how well the estimate will work in future markets.")
 
 
-def render_company_evidence(documents, now, *, heading="Issuer sources"):
-    st.subheader(heading)
-    for document in documents:
-        if document.visible(now):
-            with st.container(border=True):
-                st.markdown(f"**{document.title}**")
-                st.caption(f"Published {document.published:%d %b %Y}")
-                if document.finding:
-                    st.markdown(document.finding)
-                st.link_button(f"Open {document.title.lower()}", document.url)
-
-
-def render_research_feed(ticker, now):
-    st.subheader("Macro events")
-    for event in MACRO:
-        if event.visible(now):
-            st.markdown(f"**{event.published:%d %b %Y} · {event.title}**")
-            st.markdown(event.finding)
-            st.link_button(f"Open {event.title}", event.url)
-
-    st.subheader("Regulatory news")
-    if st.button("Refresh SEBI headlines", key=f"rss_{ticker}"):
-        with st.spinner("Reading SEBI’s RSS feed…"):
-            try:
-                st.session_state["regulatory_feed"] = fetch_regulatory_feed(now)
-            except (OSError, ValueError, SyntaxError):
-                st.session_state["regulatory_feed"] = None
-    entries = st.session_state.get("regulatory_feed")
-    if entries:
-        for day, title, url in entries:
-            st.text(f"{day:%d %b} · {title}")
-            st.link_button("Open SEBI item", url)
-    elif "regulatory_feed" in st.session_state:
-        st.info("Feed unavailable or no dated items at this cutoff.")
-    st.caption(f"[SEBI RSS]({FEED_URL}) · Headlines stay outside the thesis until the underlying evidence is checked.")
-
-    if ticker != "RELIANCE":
-        st.subheader("News or social claim")
-        with st.form(f"unverified_feed_{ticker}"):
-            st.text_area("Paste a headline or post", max_chars=2_000,
-                         placeholder="Example: A post claims this share is guaranteed to rise.")
-            if st.form_submit_button("Review claim"):
-                st.warning("Unverified. This feed item did not enter the company evidence or forecast.")
-
-
-def render_watchlist_company(ticker, now):
-    company = COMPANIES[ticker]
-    st.title(company.instrument.name)
-    st.caption(f"NSE · {ticker} · {company.sector} · Benchmark NIFTY 50")
-    evidence, debate, forecast, shock, portfolio, feed = st.tabs(
-        RESEARCH_TABS, key="watchlist_research_tab", on_change="rerun",
-    )
-    with evidence:
-        if ticker in FILING_FEEDS:
-            render_filing_discovery(ticker)
-        heading = "Saved reference filings" if ticker in FILING_FEEDS else "Issuer sources"
-        render_company_evidence(company.evidence, now, heading=heading)
-    with debate:
-        if ticker not in FILING_FEEDS or not render_live_filing_debate(ticker, now):
-            render_peer_debate(ticker, now)
-    with forecast:
-        render_company_forecast(ticker, now)
-    with shock:
-        render_peer_shock(ticker, now)
-    with portfolio:
-        render_paper_portfolio(now)
-    with feed:
-        render_research_feed(ticker, now)
-
-
-def render_peer_debate(ticker, now):
-    debate = DEBATES[ticker]
-    if not debate.available(now):
-        st.warning("The debate is unavailable until all cited evidence is public.")
-        return
-    st.caption(f"Q2 FY27 · Evidence through {debate.cutoff:%d %b %Y} · Rules-based review")
-    if (now.date() - debate.cutoff).days > FILING_MAX_AGE_DAYS:
-        st.warning("Historical debate. The evidence is past the desk’s 120-day age limit.")
-    roles = ("Upside", "Downside", "Risk")
-    for role, argument, opposing in zip(roles, debate.arguments, (1, 0, 0)):
-        with st.expander(f"{role} analyst", expanded=True):
-            st.markdown(f"**{argument.fact}** {argument.inference}")
-            st.caption(f"[{argument.locator}]({argument.source.url})")
-            target = debate.arguments[opposing]
-            st.markdown(f"**Reply to {roles[opposing].lower()}** · {argument.reply}")
-            st.caption(f"[Evidence under discussion · {target.locator}]({target.source.url})")
-    with st.container(border=True):
-        st.subheader("Judge’s decision")
-        st.markdown(debate.thesis)
-        st.caption(" · ".join(
-            f"[{role} evidence]({argument.source.url})" for role, argument in zip(roles, debate.arguments)
-        ))
-        st.markdown(f"**Strongest objection** · {debate.strongest_objection}")
-        st.markdown(f"**What would change the view** · {debate.revision_trigger}")
-
-
 def render_peer_shock(ticker, now):
     company = COMPANIES[ticker]
-    debate = DEBATES[ticker]
     event = EVENTS[ticker]
     st.header(f"Market shock · {company.instrument.name}")
     st.caption("Paste one dated claim per line. The examples show the formats for the registered announcement and RBI repo-rate changes.")
@@ -851,9 +557,6 @@ def render_peer_shock(ticker, now):
         submitted = st.form_submit_button("Verify and rerun", type="primary", key=f"review_shock_{ticker}")
     if submitted:
         st.session_state.pop(result_key, None)
-        if not debate.available(now):
-            st.warning("A dated company baseline is required to rerun the analysis.")
-            return
         try:
             with st.spinner("Checking official documents…"):
                 outcomes = review_peer_shock(ticker, item, now)
@@ -863,9 +566,9 @@ def render_peer_shock(ticker, now):
             st.session_state[result_key] = outcomes
             update_paper_shock(outcomes, now, result_key)
     if result_key in st.session_state:
-        baseline = debate.thesis
+        baseline = live_shock_baseline(ticker)
         outcomes = st.session_state[result_key]
-        render_shock_results(baseline, peer_shock_thesis(ticker, baseline, outcomes), outcomes,
+        show_verified_shock(baseline, peer_shock_thesis(ticker, baseline, outcomes), outcomes,
                              corroboration_url=event.corroboration_url)
         render_paper_shock(result_key)
 

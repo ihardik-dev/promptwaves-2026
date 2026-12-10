@@ -112,18 +112,6 @@ Use Python 3.11 or newer. Setup was verified with Python 3.14. The JSON report i
 
 The prices are completed daily observations. The CLI compares the latest shared session with the expected NSE close and flags a stale shared pair. When no shared session exists, it shows any individually available values and skips comparison. The calendar check covers December 2026 and uses 16:00 IST as a conservative eligibility threshold for same-day daily bars, including the closing auction. Outside the verified calendar range it reports calendar freshness as unknown. A source outage returns unavailable data. Market rows and filings are fetched in memory each run. The CLI checks one registered Q2 FY27 filing against its published date, the results section and a 120-day age threshold. It does not discover newer filings.
 
-Run the following in PowerShell to refresh the dashboard’s saved check. Inspect the output before committing it. The export includes only dates and verification status.
-
-```powershell
-.\.venv\Scripts\python.exe market_cli.py --public-json | Set-Content -Encoding utf8 data/reliance_check.json
-```
-
-To refresh the Reliance debate evidence, run the following and save successful output to `data/reliance_debate_check.json`. The verifier checks each signal on the registered filing page. It exports the direction of change with its filing and check dates.
-
-```powershell
-.\.venv\Scripts\python.exe reliance_debate.py
-```
-
 ## Sources and public display
 
 | Source | Use in this build | Public display status |

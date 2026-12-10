@@ -13,11 +13,6 @@ from research_feed import fetch_regulatory_feed
 
 
 class WatchlistTests(unittest.TestCase):
-    def test_transcript_uses_publication_date_instead_of_call_date(self):
-        transcript = COMPANIES["HDFCBANK"].evidence[-1]
-        self.assertFalse(transcript.visible(datetime(2026, 10, 18, 18, tzinfo=IST)))
-        self.assertTrue(transcript.visible(datetime(2026, 10, 24, 9, tzinfo=IST)))
-
     def test_regulatory_feed_excludes_future_and_nonofficial_links(self):
         rss = b"""<rss><channel>
         <item><title>Confirmed release</title><link>https://www.sebi.gov.in/item.html</link><pubDate>09 Dec, 2026 +0530</pubDate></item>
@@ -44,7 +39,9 @@ class WatchlistTests(unittest.TestCase):
             path = freeze_reports(("TCS",), now, **args)
             with self.assertRaises(FileExistsError):
                 freeze_reports(("TCS",), now, **args)
-            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["predictions"]["TCS"]["probability"], 0.6)
+            prediction = json.loads(path.read_text(encoding="utf-8"))["predictions"]["TCS"]
+            self.assertEqual(prediction["probability"], 0.6)
+            self.assertEqual(prediction["sources"], [COMPANIES["TCS"].instrument.source_url, BENCHMARK.source_url])
 
     def test_reveal_requires_matching_outcomes_and_a_closed_maturity(self):
         locked = {"session": "2026-12-09", "benchmark": BENCHMARK.symbol, "horizon_sessions": HORIZON,

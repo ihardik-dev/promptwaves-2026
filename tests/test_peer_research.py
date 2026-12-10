@@ -1,28 +1,15 @@
 import unittest
-from datetime import datetime, time
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from company_sources import COMPANIES
 from market_sources import IST
-from peer_debate import DEBATES
 from peer_shock import EVENTS, peer_shock_thesis, review_peer_shock
 from shock_announcements import RATE_EXAMPLE
 
 
 class PeerResearchTests(unittest.TestCase):
     now = datetime(2026, 12, 10, 18, tzinfo=IST)
-
-    def test_all_four_peers_have_dated_debate_and_shock_evidence(self):
-        self.assertEqual(EVENTS.keys(), COMPANIES.keys() - {"RELIANCE"})
-        self.assertEqual(DEBATES.keys(), EVENTS.keys())
-        for ticker, debate in DEBATES.items():
-            with self.subTest(ticker=ticker):
-                cutoff = datetime.combine(debate.cutoff, time(18), tzinfo=IST)
-                self.assertFalse(debate.available(cutoff))
-                self.assertTrue(debate.available(self.now))
-                self.assertEqual(len(debate.arguments), 3)
-                self.assertGreater(EVENTS[ticker].day, debate.cutoff)
 
     def test_each_registered_event_uses_its_source_and_changes_only_its_thesis(self):
         for ticker, event in EVENTS.items():
@@ -40,7 +27,7 @@ class PeerResearchTests(unittest.TestCase):
                 self.assertEqual(calls, [event.corroboration_url or event.url.split("#")[0]])
                 self.assertEqual(outcomes[0].status, "accepted")
                 self.assertEqual(outcomes[0].source_url, event.url)
-                thesis = peer_shock_thesis(ticker, DEBATES[ticker].thesis, outcomes)
+                thesis = peer_shock_thesis(ticker, "Baseline.", outcomes)
                 self.assertIn(event.impact, thesis)
                 for other_ticker, other in EVENTS.items():
                     if ticker != other_ticker:
