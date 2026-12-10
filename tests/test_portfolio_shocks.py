@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from market_sources import IST
+from nifty_moves import NiftyMove
 from portfolio_risk import RiskCandidate, build_risk_snapshot
 from portfolio_shocks import ShockBook, apply_portfolio_shock
 from reliance_shock import ReviewedClaim, review_reliance_shock
@@ -76,3 +77,13 @@ class PortfolioShockTests(unittest.TestCase):
         informational = apply_portfolio_shock(result.after, [payment])
         self.assertIs(informational.after, result.after)
         self.assertIn("no configured paper risk rule", informational.message)
+
+    def test_sharp_nifty_drop_trims_once_and_rise_or_quiet_move_keeps_weights(self):
+        previous = date(2026, 12, 3)
+        drop = NiftyMove(previous, DAY, Decimal("-0.02")).review()
+        result = apply_portfolio_shock(self.book, (drop,))
+        self.assertEqual(result.after.snapshot.portfolio.cash - result.before.portfolio.cash, Decimal(30000))
+        self.assertAlmostEqual(result.after.snapshot.market_beta, result.before.market_beta * 0.90)
+        for move in (drop, NiftyMove(previous, DAY, Decimal("0.02")).review(),
+                     NiftyMove(previous, DAY, Decimal("-0.01")).review()):
+            self.assertIs(apply_portfolio_shock(result.after, (move,)).after, result.after)

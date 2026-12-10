@@ -10,10 +10,10 @@ from urllib.request import Request, urlopen
 
 
 MODEL = "gemini-3.1-flash-lite"
-ENDPOINT = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
+ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 
-def generate_json(api_key, prompt, fields):
+def generate_json(api_key, prompt, fields, *, model=MODEL):
     payload = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -26,8 +26,10 @@ def generate_json(api_key, prompt, fields):
             "maxOutputTokens": 512,
         },
     }
+    if model == "gemini-3.6-flash":
+        payload["generationConfig"]["thinkingConfig"] = {"thinkingLevel": "minimal"}
     request = Request(
-        ENDPOINT, data=json.dumps(payload).encode("utf-8"),
+        ENDPOINT.format(model=model), data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"}, method="POST",
     )
     request.add_unredirected_header("x-goog-api-key", api_key)

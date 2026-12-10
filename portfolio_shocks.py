@@ -17,6 +17,7 @@ class ShockRule:
 RULES = {
     "repo_hike": ShockRule("RBI repo-rate hike", Decimal("0.20")),
     "gst_penalty": ShockRule("Reliance GST dispute", Decimal("0.25"), "RELIANCE"),
+    "nifty_drop": ShockRule("Sharp NIFTY 50 drop", Decimal("0.10")),
 }
 
 

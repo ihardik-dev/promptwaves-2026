@@ -43,10 +43,16 @@ class SourceDiscoveryTests(unittest.TestCase):
         results = item("results", "27-Oct-2026", "The company submitted unaudited financial results.")
         unrelated = item("appointment", "28-Oct-2026", "Appointment of a director.")
         too_old = item("older", "09-Aug-2026", "The company submitted unaudited financial results.")
+        release = item("release", "27-Oct-2026", "Press Release", "Press Release")
+        unrelated_release = item("product", "30-Oct-2026", "A product announcement", "Press Release")
         filings = discover_filings("XYZ", NOW, include_results=True,
-                                   fetch=lambda *_, **__: json.dumps([unrelated, results, too_old, recent]).encode())
-        self.assertEqual([filing.url for filing in filings], [recent["attchmntFile"], results["attchmntFile"]])
+                                   fetch=lambda *_, **__: json.dumps([
+                                       unrelated, results, too_old, recent, release, unrelated_release,
+                                   ]).encode())
+        self.assertEqual([filing.url for filing in filings],
+                         [recent["attchmntFile"], results["attchmntFile"], release["attchmntFile"]])
         self.assertTrue(filings[1].results_candidate)
+        self.assertTrue(filings[2].results_release)
 
     def test_report_uses_completed_session_and_prefers_regular_equity_series(self):
         session = date(2026, 12, 8)

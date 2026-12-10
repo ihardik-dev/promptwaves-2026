@@ -2,14 +2,41 @@
 
 import json
 import re
+from urllib.error import HTTPError
 
 from gemini_client import MODEL, generate_json
 
 
+DEBATE_MODELS = (MODEL, "gemini-3.5-flash-lite", "gemini-3.6-flash")
+
+
+class DebateModelFallback:
+    def __init__(self, progress):
+        self.progress = progress
+        self.index = 0
+        self.used = []
+
+    def __call__(self, api_key, prompt, fields):
+        while True:
+            model = DEBATE_MODELS[self.index]
+            try:
+                result = generate_json(api_key, prompt, fields, model=model)
+            except HTTPError as error:
+                if error.code not in {429, 503} or self.index + 1 == len(DEBATE_MODELS):
+                    raise
+                error.close()
+                self.index += 1
+                self.progress(f"{model} returned HTTP {error.code}. Trying {DEBATE_MODELS[self.index]}.")
+            else:
+                if model not in self.used:
+                    self.used.append(model)
+                return result
+
+
 ROLES = {
     "upside": "Look for evidence that supports business performance or reduces downside.",
-    "downside": "Look for a cost, drag, or reason the existing performance may not carry forward.",
-    "risk": "Distinguish what the issuer reported from what remains unproven.",
+    "downside": "Check whether revenue performance reached the bottom line when comparable profit is available.",
+    "risk": "Check disclosed expenses or finance costs when available and flag what remains unproven.",
 }
 RESPONDS_TO = {"upside": "downside", "downside": "upside", "risk": "upside"}
 STANCES = ("supports", "challenges", "uncertain")
@@ -55,7 +82,9 @@ def nearby_evidence(anchor, candidates, *, radius):
 
 def run_live_debate(api_key, company, findings=(), *, packet=None, generate=None, progress=lambda _: None):
     """Run three independent role openings, three replies, and a cited judge decision."""
-    generate = generate or generate_json
+    fallback = DebateModelFallback(progress) if generate is None else None
+    if fallback is not None:
+        generate = fallback
     packet_entries = {f"E{index}": entry for index, entry in enumerate(packet.entries, 1)} if packet else {}
     evidence = ({key: entry.finding for key, entry in packet_entries.items()} if packet
                 else {f"new:{finding.id}": finding for finding in findings})
@@ -175,5 +204,6 @@ def run_live_debate(api_key, company, findings=(), *, packet=None, generate=None
             judge_prompt + "Use the follow-up question to identify the most important remaining uncertainty.",
             judge_ids, {"evidence_id": judge_ids, "strongest_objection": tuple(ROLES), "decision": DECISIONS},
         )
-    return {"model": MODEL, "evidence": evidence, "openings": openings, "replies": replies,
+    models = ", ".join(fallback.used) if fallback is not None else MODEL
+    return {"model": models, "evidence": evidence, "openings": openings, "replies": replies,
             "judge": judge, "expanded_context": expanded}

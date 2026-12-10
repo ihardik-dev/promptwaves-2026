@@ -1,7 +1,7 @@
 """Discover dated NSE filings, completed-session prices, and company news leads."""
 
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
@@ -36,6 +36,10 @@ class Filing:
     category: str
     url: str
     results_candidate: bool = False
+
+    @property
+    def results_release(self):
+        return self.results_candidate and self.category.strip().casefold() in {"press release", "media release"}
 
 
 @dataclass(frozen=True)
@@ -78,14 +82,19 @@ def is_filing_url(link):
             and bool(re.fullmatch(r"/corporate/[^/\\\x00-\x1f\x7f]+\.pdf", unquote(url.path), re.I)))
 
 
-def discover_filings(symbol, now, *, include_results=False, fetch=download):
+def discover_filings(symbol, now, *, include_results=False, announcement_day=None, fetch=download):
     days = FILING_MAX_AGE_DAYS if include_results else FILING_DAYS
     today = now.astimezone(IST).date()
     start = today - timedelta(days=days)
+    end = today
+    if announcement_day is not None:
+        if not start <= announcement_day <= today:
+            return ()
+        start = end = announcement_day
     query = urlencode({
         "index": "equities", "symbol": symbol,
         "from_date": start.strftime("%d-%m-%Y"),
-        "to_date": today.strftime("%d-%m-%Y"),
+        "to_date": end.strftime("%d-%m-%Y"),
     })
     rows = json.loads(fetch(f"{ANNOUNCEMENTS_API}?{query}", accept="application/json", limit=8_000_000))
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
@@ -104,24 +113,37 @@ def discover_filings(symbol, now, *, include_results=False, fetch=download):
             published = datetime.strptime(stamp, "%d-%b-%Y %H:%M:%S").replace(tzinfo=IST)
         except ValueError:
             continue
-        if start <= published.date() and published <= now and is_filing_url(link):
+        if start <= published.date() <= end and published <= now and is_filing_url(link):
             description = row.get("attchmntText") or ""
             is_outcome = category.strip().casefold() == "outcome of board meeting"
+            is_release = category.strip().casefold() in {"press release", "media release"}
             results = category.strip().casefold() == "financial results" or (
-                is_outcome and isinstance(description, str) and bool(re.search(r"\bfinancial results?\b", description, re.I))
+                (is_outcome or is_release) and isinstance(description, str)
+                and bool(re.search(r"\bfinancial results?\b", description, re.I))
             )
             previous = filings.get(link)
             if previous is None or (published, results) > (previous.published, previous.results_candidate):
                 filings[link] = Filing(published, category, link, results)
     ordered = sorted(filings.values(), key=lambda item: item.published, reverse=True)
+    if announcement_day is not None:
+        return tuple(ordered[:10])
     recent = tuple(item for item in ordered if (today - item.published.date()).days <= FILING_DAYS)[:RESULTS_LIMIT]
     if not include_results:
         return recent
-    results = tuple(item for item in ordered if item.results_candidate)[:2]
+    results = tuple(item for item in ordered if item.results_candidate and not item.results_release)[:2]
     if not results:
         # Some exchanges' descriptions only say that the board meeting concluded.
         results = tuple(item for item in ordered if item.category.strip().casefold() == "outcome of board meeting")[:1]
-    return recent + tuple(item for item in results if item not in recent)
+    # Some press releases use generic announcement text. Include releases around
+    # each selected board result, then let the PDF verifier confirm their content.
+    result_days = {item.published.date() for item in results}
+    releases = tuple(item for item in ordered if item.results_release or (
+        item.category.strip().casefold() in {"press release", "media release"}
+        and any(abs((item.published.date() - day).days) <= 1 for day in result_days)
+    ))[:2]
+    selected = recent + tuple(item for item in (*results, *releases) if item not in recent)
+    release_urls = {item.url for item in releases}
+    return tuple(replace(item, results_candidate=True) if item.url in release_urls else item for item in selected)
 
 
 def read_equity_report(session, *, fetch=download):

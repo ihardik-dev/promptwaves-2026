@@ -14,10 +14,12 @@ import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
 from debate_cli import replay_practice_debate, run_debate
+from company_announcements import review_company_announcement
 from company_sources import COMPANIES, local_forecast_path
 from desk import PRACTICE_COMPANIES, analyze
 from fact_check import fact_id, results_summary
 from forecast_cli import HORIZON, METHOD, forecast_bars, report_for_company
+from forecast_shocks import BASELINE_WEIGHT, RBI_HIKES, ShockForecast, forecast_after_hike, forecast_after_move, latest_verified_hike
 from live_filing_debate import RESPONDS_TO, run_live_debate
 from market_sources import (
     BENCHMARK,
@@ -30,6 +32,7 @@ from market_sources import (
     session_freshness,
 )
 from nse_directory import Listing, NSE_EQUITY_PAGE, RESULT_LIMIT, load_equity_directory, search_equities
+from nifty_moves import SHARP_MOVE, nifty_moves
 from nse_debate import prepare_debate
 from nse_debate_history import DebateHistory, evidence_rows
 from nse_discovery import (
@@ -327,7 +330,7 @@ def render_reliance_shock(now):
             st.warning(str(exc))
         else:
             st.session_state["reliance_shock_review"] = outcomes
-            update_paper_shock(outcomes, now, "reliance_shock_review")
+            update_market_shock(outcomes, now, "reliance_shock_review")
 
     if "reliance_shock_review" not in st.session_state:
         return
@@ -357,6 +360,9 @@ def render_shock_claims(outcomes, *, corroboration_url=None):
             st.caption(f"[{label}{date_label}]({outcome.source_url})")
         if corroboration_url and outcome.status == "accepted" and outcome.kind == "corporate":
             st.caption(f"[Counterparty corroboration · Industrial validation section]({corroboration_url})")
+    active_hike = st.session_state.get("forecast_repo_hike")
+    if active_hike is not None and active_hike in outcomes:
+        st.info("Open Forecast to compare the baseline with the RBI hike scenario for any NSE company.")
 
 
 def live_shock_baseline(ticker):
@@ -390,7 +396,7 @@ def render_shock_results(baseline, updated, outcomes, *, corroboration_url=None)
         if updated == baseline:
             st.caption("The review added no verified evidence to the thesis.")
         else:
-            st.caption("The new evidence changes the research thesis. The 20-session forecast uses price history and stays fixed.")
+            st.caption("The new evidence changes the research thesis.")
 
 
 def current_shock_book(expected):
@@ -398,7 +404,11 @@ def current_shock_book(expected):
     return book if book is not None and book.snapshot.session == expected else None
 
 
-def update_paper_shock(outcomes, now, review_key):
+def update_market_shock(outcomes, now, review_key):
+    current = st.session_state.get("forecast_repo_hike")
+    hike = latest_verified_hike(current, outcomes)
+    if hike is not current:
+        st.session_state["forecast_repo_hike"] = hike
     book = current_shock_book(latest_expected_session(now))
     result = apply_portfolio_shock(book, outcomes) if book else None
     if result is not None and result.after is not book:
@@ -406,7 +416,7 @@ def update_paper_shock(outcomes, now, review_key):
     st.session_state[f"{review_key}:paper"] = result
 
 
-def render_paper_shock(review_key):
+def render_paper_shock(review_key, *, market_move=None):
     if f"{review_key}:paper" not in st.session_state:
         return
     st.subheader("Paper portfolio impact")
@@ -415,7 +425,15 @@ def render_paper_shock(review_key):
         st.info("Build the current snapshot in Paper portfolio, then submit the claim again.")
         return
     st.caption(f"Paper snapshot for the {result.before.session:%d %b %Y} NSE close.")
-    st.info(result.message)
+    if market_move is not None and market_move.change > 0:
+        st.info("The rally was stress-tested. The paper risk rule leaves holdings and cash at their current weights.")
+    else:
+        st.info(result.message)
+    if market_move is not None:
+        before = result.before.market_beta * float(market_move.change)
+        after = result.after.snapshot.market_beta * float(market_move.change)
+        st.caption(f"Estimated portfolio impact for a {market_move.change:+.2%} NIFTY move · "
+                   f"{before:+.2%} before · {after:+.2%} after. This is a beta-based scenario estimate.")
     for event in result.new_events:
         rule = PAPER_SHOCK_RULES[event.kind]
         scope = rule.ticker or "each equity holding"
@@ -475,6 +493,61 @@ def generate_nse_forecast(ticker, price_symbol, expected, _as_of):
     return report_for_company(ticker, bars, benchmark, _as_of, expected)
 
 
+def render_forecast_comparison(label, baseline, comparison, *, show_baseline=True):
+    if show_baseline:
+        base, target = st.columns(2)
+        base.metric("Baseline forecast", f"{baseline:.1%}")
+    else:
+        target = st.container()
+    adjusted = comparison.probability
+    target.metric(label, "Unavailable" if adjusted is None else f"{adjusted:.1%}",
+                  delta=None if adjusted is None else f"{(adjusted - baseline) * 100:+.1f} pp vs baseline",
+                  delta_color="off")
+
+
+def render_hike_forecast(instrument, session, baseline, hike):
+    try:
+        comparison = forecast_after_hike(
+            forecast_bars(instrument.symbol, session), forecast_benchmark(session), session, hike.day, baseline,
+        )
+    except ValueError as error:
+        comparison = ShockForecast(None, unavailable=str(error))
+    render_forecast_comparison("RBI hike forecast", baseline, comparison)
+    st.caption(f"[Verified RBI hike · {hike.day:%d %b %Y}]({hike.source_url}) · {hike.reason}")
+    if comparison.unavailable:
+        st.info(comparison.unavailable)
+    else:
+        count = len(comparison.events)
+        st.caption(f"The company beat NIFTY 50 in {comparison.wins} of {count} comparable windows. Each window starts "
+                   f"{comparison.lag} trading sessions after the hike-day close, matching this forecast’s timing. "
+                   f"The estimate weights the baseline as {BASELINE_WEIGHT} extra observations. "
+                   "These few past events give an illustrative scenario and cannot isolate the effect of rates.")
+    if comparison.events:
+        with st.expander("Comparable RBI hike dates"):
+            for day in comparison.events:
+                st.markdown(f"[{day:%d %b %Y}]({RBI_HIKES[day]})")
+
+
+def render_market_move_forecast(instrument, session, baseline, move, *, show_baseline):
+    try:
+        comparison = forecast_after_move(
+            forecast_bars(instrument.symbol, session), forecast_benchmark(session), session, move, baseline,
+        )
+    except ValueError as error:
+        comparison = ShockForecast(None, unavailable=str(error))
+    render_forecast_comparison("NIFTY move forecast", baseline, comparison, show_baseline=show_baseline)
+    st.caption(f"[Verified NIFTY 50 move · {move.day:%d %b %Y}]({BENCHMARK.source_url}) · {move.change:+.2%}")
+    if comparison.unavailable:
+        st.info(comparison.unavailable)
+    else:
+        st.caption(f"The company beat NIFTY 50 in {comparison.wins} of {len(comparison.events)} comparable windows. "
+                   f"Each starts {comparison.lag} trading sessions after a move of at least {SHARP_MOVE:.1%} "
+                   f"in the same direction. The estimate weights the baseline as {BASELINE_WEIGHT} extra observations.")
+    if comparison.events:
+        with st.expander("Comparable NIFTY move dates"):
+            st.text(", ".join(f"{day:%d %b %Y}" for day in comparison.events))
+
+
 def render_company_forecast(ticker, now, *, instrument=None, on_demand=False):
     instrument = instrument or COMPANIES[ticker].instrument
     st.header(f"Will {instrument.name} beat NIFTY 50 over the next {HORIZON} trading sessions?")
@@ -520,12 +593,19 @@ def render_company_forecast(ticker, now, *, instrument=None, on_demand=False):
         st.warning(f"Forecast unavailable · {SESSION_LABELS[status]}. Last forecast session was {session:%d %b %Y}.")
         return
 
-    st.metric("Estimated chance of outperformance", f"{estimate:.1%}")
+    hike = st.session_state.get("forecast_repo_hike") if on_demand else None
+    move = st.session_state.get("forecast_nifty_move") if on_demand else None
+    if hike is None and move is None:
+        st.metric("Estimated chance of outperformance", f"{estimate:.1%}")
+    if hike is not None:
+        render_hike_forecast(instrument, session, estimate, hike)
+    if move is not None:
+        render_market_move_forecast(instrument, session, estimate, move, show_baseline=hike is None)
     st.markdown(f"**Forecast date** · {session:%d %b %Y} close. "
                 f"Score it at the close of the {HORIZON}th NSE trading session after that date.")
     st.caption(f"The company outperformed in {report['historical_wins']} of {report['historical_windows']} "
                "complete historical windows. The estimate adds one win and one loss to smooth that frequency.")
-    st.subheader("How it did on later dates")
+    st.subheader("Baseline backtest")
     st.markdown(f"The backtest scored **{holdout['predictions']} forecasts** from "
                 f"{holdout['first_origin']} through {holdout['last_maturity']}, using only results available at each forecast date.")
     st.markdown(f"**Brier score** · {brier:.3f} versus {neutral:.3f} for a flat 50% estimate. Lower is better.")
@@ -560,7 +640,7 @@ def render_peer_shock(ticker, now):
             st.warning(str(exc))
         else:
             st.session_state[result_key] = outcomes
-            update_paper_shock(outcomes, now, result_key)
+            update_market_shock(outcomes, now, result_key)
     if result_key in st.session_state:
         baseline = live_shock_baseline(ticker)
         outcomes = st.session_state[result_key]
@@ -718,7 +798,8 @@ def render_forecast_portfolio(now):
     cash_weight = portfolio.cash / capital
     position_limit, sector_limit, cash_buffer, drawdown = st.columns(4)
     position_limit.metric("Largest position", f"{largest_position:.1%} / {MAX_POSITION:.0%}")
-    sector_limit.metric("Largest sector", f"{largest_sector:.1%} / {MAX_SECTOR:.0%}")
+    sector_limit.metric("Largest sector", f"{largest_sector:.1%}")
+    sector_limit.caption(f"Cap {MAX_SECTOR:.0%}")
     cash_buffer.metric("Paper cash", f"{cash_weight:.1%}", help=f"Minimum cash buffer {MIN_CASH:.0%}.")
     drawdown.metric("Historical drawdown", f"{snapshot.historical_drawdown:.1%} / {DRAWDOWN_LIMIT:.0%}")
     st.caption(f"Paper capital {format_rupees(capital)} · Unallocated cash {format_rupees(portfolio.cash)}")
@@ -849,7 +930,7 @@ def render_nse_filings(listing):
 
 def render_nse_filing_preview(listing, filings):
     def filing_label(filing):
-        category = "Financial results" if filing.results_candidate else filing.category
+        category = "Financial results" if filing.results_candidate and not filing.results_release else filing.category
         return f"{filing.published:%d %b %Y, %H:%M} IST · {category}"
 
     filing = st.selectbox("Filing to verify", filings, format_func=filing_label,
@@ -920,6 +1001,10 @@ def render_nse_debate(listing, refresh):
         except HTTPError as error:
             if error.code == 429:
                 st.warning("Gemini’s quota limit was reached. Retry when the quota resets.")
+            elif error.code == 503:
+                retry_action = "Refresh NSE evidence" if previous else "Run NSE analyst debate"
+                st.warning(f"Gemini is temporarily unavailable. The filing checks completed. "
+                           f"Wait a few minutes, then select {retry_action} to try again.")
             else:
                 st.error(f"Gemini request failed (HTTP {error.code}).")
         except (OSError, ValueError, TypeError, KeyError):
@@ -943,6 +1028,14 @@ def render_nse_debate(listing, refresh):
                 if saved else "The available filings yielded fewer than two verified findings for a debate.")
     elif review.status == "pending" and saved:
         st.warning("Verified evidence changed. Showing the last completed debate until a fresh run succeeds.")
+    if review.packet is not None and review.packet.filings:
+        with st.expander("Filing checks", expanded=review.status in {"insufficient", "unavailable"}):
+            for item in review.packet.filings:
+                filing = item.filing
+                st.link_button(f"{filing.published:%d %b %Y} · {filing.category}", filing.url)
+                st.caption(f"{item.selected} selected for the debate" if item.selected else "Skipped")
+                for note in item.notes:
+                    st.caption(note)
     if not saved:
         if review.packet is not None:
             for limitation in review.packet.limitations:
@@ -1016,7 +1109,115 @@ def render_nse_news(name, competitors):
         st.link_button(lead.headline, lead.url)
 
 
+def render_company_announcement_shock(listing, now):
+    ticker = listing.symbol
+    st.subheader("Company announcements")
+    st.caption(f"Check the stated order value or signed memorandum against an NSE filing from the last {FILING_DAYS} days. "
+               "Add the NSE publication date (YYYY-MM-DD) to search a specific day.")
+    st.caption("Examples: Won an order worth ₹100 crore. · Signed an MOU with Counterparty Limited.")
+    events_key = f"verified_announcements:{ticker}"
+    review_key = f"announcement_review:{ticker}"
+    with st.form(f"announcement_form:{ticker}"):
+        item = st.text_area("Company announcement claim", key=f"announcement_item:{ticker}", max_chars=2_000)
+        submitted = st.form_submit_button("Verify company claim", type="primary", key=f"verify_announcement:{ticker}")
+
+    if submitted:
+        before = st.session_state.get(events_key, ())
+        with st.spinner("Checking dated NSE filings…"):
+            review = review_company_announcement(listing, item, now)
+        after = before
+        if review.status == "verified" and all(event.claim != review.claim for event in before):
+            after = (*before, review)
+            st.session_state[events_key] = after
+        st.session_state[review_key] = review, before, after
+
+    if review_key not in st.session_state:
+        return
+    review, before, after = st.session_state[review_key]
+    if review.status == "verified":
+        st.success(f"Verified · {review.reason}")
+        st.text(review.quote)
+        st.caption(f"[{review.filing.category} · Page {review.passage.page}]"
+                   f"({review.filing.url}#page={review.passage.page}) · "
+                   f"Published {review.filing.published:%d %b %Y at %H:%M} IST")
+    else:
+        st.warning(f"{review.status.capitalize()} · {review.reason}")
+
+    baseline = live_shock_baseline(ticker) or "No analyst debate has been saved for this company."
+    left, right = st.columns(2)
+    for column, label, events in ((left, "Before review", before), (right, "After review", after)):
+        with column, st.container(border=True):
+            st.subheader(label)
+            st.text(baseline)
+            for event in events:
+                st.caption(f"[Verified {event.claim.day:%d %b %Y} · Page {event.passage.page}]"
+                           f"({event.filing.url}#page={event.passage.page})")
+                st.write(event.thesis_change)
+            if label == "After review" and before == after:
+                st.caption("Thesis unchanged.")
+
+
+def render_nifty_move_shock(now):
+    st.subheader("Market moves")
+    st.caption(f"Check the last {HORIZON} completed NIFTY 50 sessions. A close-to-close move of at least "
+               f"{SHARP_MOVE:.1%} in either direction qualifies. Build the paper portfolio first to see its impact.")
+    expected = latest_expected_session(now)
+    if expected is None:
+        st.warning("The NSE calendar cannot verify the latest completed session.")
+        return
+    try:
+        benchmark = forecast_benchmark(expected)
+    except ValueError as error:
+        st.warning(str(error))
+        return
+    recent_dates = set(sorted(benchmark)[-HORIZON:])
+    moves = {move.day: move for move in reversed(nifty_moves(benchmark, expected)) if move.day in recent_dates}
+    if not moves:
+        st.info("No pair of recent completed NIFTY 50 closes is available.")
+        return
+
+    review_key = "nifty_move_review"
+    with st.form("nifty_move_form"):
+        selected = st.selectbox("NIFTY 50 session", moves.keys(), index=None, key="nifty_move_day",
+                                format_func=lambda day: f"{day:%d %b %Y} · {moves[day].change:+.2%}",
+                                placeholder="Choose a completed session", persist_state="session")
+        submitted = st.form_submit_button("Verify market move", type="primary", key="verify_nifty_move")
+    if submitted and selected is None:
+        st.warning("Choose a completed session to verify.")
+    elif submitted:
+        move = moves[selected]
+        outcome = move.review()
+        st.session_state[review_key] = move, expected
+        if move.is_sharp:
+            st.session_state["forecast_nifty_move"] = move
+        update_market_shock((outcome,), now, review_key)
+
+    reviewed = st.session_state.get(review_key)
+    if reviewed is None or reviewed[1] != expected:
+        return
+    move, _ = reviewed
+    outcome = move.review()
+    if move.is_sharp:
+        st.success(f"Verified · {outcome.reason}")
+        st.info("Open Forecast to see how the company performed after comparable NIFTY 50 moves.")
+    else:
+        st.info(f"{outcome.reason} The move is below {SHARP_MOVE:.1%}. Forecast and portfolio are unchanged.")
+    st.caption(f"[Yahoo Finance NIFTY 50 closing history]({BENCHMARK.source_url})")
+    if show_local_price_details() and move.previous_day in benchmark and move.day in benchmark:
+        st.caption(f"Index closes · {benchmark[move.previous_day]:,.2f} → {benchmark[move.day]:,.2f} points")
+    if move.is_sharp:
+        render_paper_shock(review_key, market_move=move)
+
+
 def render_nse_shock(listing, now):
+    mode = st.radio("Shock type", ("Company announcements", "RBI policy and registered examples", "Market moves"),
+                    key=f"shock_type:{listing.symbol}", horizontal=True, persist_state="session")
+    if mode == "Company announcements":
+        render_company_announcement_shock(listing, now)
+        return
+    if mode == "Market moves":
+        render_nifty_move_shock(now)
+        return
     ticker = listing.symbol
     if ticker == "RELIANCE":
         render_reliance_shock(now)
@@ -1044,7 +1245,7 @@ def render_nse_shock(listing, now):
             st.warning(str(error))
         else:
             st.session_state[result_key] = outcomes
-            update_paper_shock(outcomes, now, result_key)
+            update_market_shock(outcomes, now, result_key)
     if result_key in st.session_state:
         render_shock_claims(st.session_state[result_key])
         render_paper_shock(result_key)
@@ -1083,8 +1284,9 @@ def render_nse_research(listing, now):
             company = COMPANIES.get(listing.symbol)
             instrument = company.instrument if company else Instrument(f"{listing.symbol}.NS", listing.name, "INR")
             render_company_forecast(listing.symbol, now, instrument=instrument, on_demand=True)
-    with shock:
-        render_nse_shock(listing, now)
+    if shock.open:
+        with shock:
+            render_nse_shock(listing, now)
     if portfolio.open:
         with portfolio:
             render_paper_portfolio(now)

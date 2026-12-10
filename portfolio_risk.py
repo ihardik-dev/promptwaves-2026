@@ -46,6 +46,7 @@ class RiskSnapshot:
     equity_scale: float
     scenarios: tuple[Scenario, ...]
     benchmark_returns: tuple[tuple[date, float], ...] = field(repr=False)
+    market_beta: float = 0.0
 
 
 def _valid_returns(returns):
@@ -151,25 +152,26 @@ def _stress_scenarios(portfolio, histories, benchmark):
             sector_values[sector] += position.value
             sector_labels.setdefault(sector, position.candidate.sector.strip())
 
-    market_loss, sector_loss, spike_var = 0.0, 0.0, 0.0
+    market_beta, sector_loss, spike_var = 0.0, 0.0, 0.0
     sector_name = "Top sector −15% (no equity holdings)"
     if weights:
         portfolio_returns = tuple(
             sum(weight * histories[ticker][index] for ticker, weight in weights.items())
             for index in range(len(benchmark))
         )
-        market_loss = 0.10 * covariance(portfolio_returns, benchmark) / variance(benchmark)
+        market_beta = covariance(portfolio_returns, benchmark) / variance(benchmark)
         top_sector = min(sector_values, key=lambda sector: (-sector_values[sector], sector))
         sector_name = f"{sector_labels[top_sector]} −15%"
         sector_loss = float(Decimal("0.15") * sector_values[top_sector] / portfolio.capital)
         spike_var = 2 * stdev(portfolio_returns) * sqrt(VAR_HORIZON) * NORMAL_95_QUANTILE
 
-    losses = (("NIFTY 50 −10%", market_loss), (sector_name, sector_loss),
+    losses = (("NIFTY 50 −10%", 0.10 * market_beta), (sector_name, sector_loss),
               ("2× volatility (20-session 95% VaR)", spike_var))
-    return tuple(
+    scenarios = tuple(
         Scenario(name, loss, loss > float(DRAWDOWN_LIMIT))
         for name, loss in losses
     )
+    return scenarios, market_beta
 
 
 def _evaluate_allocations(positions, capital, benchmark_returns):
@@ -186,8 +188,9 @@ def _evaluate_allocations(positions, capital, benchmark_returns):
         for position in positions
     )
     portfolio = Portfolio(capital, capital - sum(accepted.values()), limited)
-    scenarios = _stress_scenarios(portfolio, histories, benchmark)
-    return RiskSnapshot(portfolio, sessions[-1] if sessions else None, before, after, scale, scenarios, benchmark_returns)
+    scenarios, market_beta = _stress_scenarios(portfolio, histories, benchmark)
+    return RiskSnapshot(portfolio, sessions[-1] if sessions else None, before, after, scale, scenarios,
+                        benchmark_returns, market_beta)
 
 
 def trim_risk_snapshot(snapshot: RiskSnapshot, reductions: Mapping[str, Decimal], reason: str) -> RiskSnapshot:

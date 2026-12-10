@@ -1,9 +1,11 @@
 from datetime import date, datetime
 from decimal import Decimal
 import unittest
+from urllib.error import HTTPError
+from unittest.mock import patch
 
 from filing_research import FilingPassage, Finding, FinancialObservation
-from live_filing_debate import run_live_debate
+from live_filing_debate import DEBATE_MODELS, run_live_debate
 from market_sources import IST
 from nse_debate import prepare_debate
 from nse_discovery import Filing
@@ -42,6 +44,71 @@ def checked(source, *findings):
 
 
 class NSEPacketTests(unittest.TestCase):
+    def test_extra_financial_rows_are_capped_deduplicated_and_sent_to_gemini(self):
+        source = filing(5)
+        packet = prepare_debate((checked(source, *(
+            row(source, "consolidated", 9, metric) for metric in (
+                "revenue from operations", "total income", "net profit before non-controlling interests",
+                "profit after tax", "net profit", "total expenses", "finance costs",
+            )
+        ), row(source, "standalone", 9, "operating profit")),))
+        self.assertEqual(len(packet.entries), 5)
+        self.assertTrue(packet.entries[3].finding.statement.startswith("Consolidated profit after tax"))
+        self.assertTrue(packet.entries[4].finding.statement.startswith("Consolidated total expenses"))
+        self.assertIn("Quarter ended 30 Sep 2026: 123.45 ₹ crore", packet.entries[4].finding.statement)
+        self.assertEqual(packet.entries[4].finding.url, source.url + "#page=2")
+
+        prompts = []
+
+        def generate(_, prompt, fields):
+            prompts.append(prompt)
+            return {name: field.get("enum", ["What drove the change?"])[0] for name, field in fields.items()}
+
+        run_live_debate("fake-test-key", "Example", packet=packet, generate=generate)
+        self.assertEqual(len(prompts), 7)
+        self.assertIn("Consolidated profit after tax", prompts[0])
+        self.assertIn("Consolidated total expenses", prompts[0])
+
+        duplicate = prepare_debate((checked(
+            source, row(source, "consolidated", 9, "net profit"),
+            row(source, "consolidated", 9, "profit after tax"),
+        ),))
+        self.assertEqual(len(duplicate.entries), 1)
+
+    def test_live_debate_falls_back_mid_run_without_replaying_completed_turns(self):
+        source = filing(5)
+        packet = prepare_debate((checked(
+            source, row(source, "consolidated", 9), row(source, "consolidated", 9, "profit after tax"),
+        ),))
+        models = []
+
+        def generate(_, prompt, fields, *, model):
+            models.append(model)
+            if len(models) in (2, 3):
+                raise HTTPError("", 503 if len(models) == 2 else 429, "", {}, None)
+            return {name: field.get("enum", ["What drove the change?"])[0] for name, field in fields.items()}
+
+        with patch("live_filing_debate.generate_json", side_effect=generate):
+            debate = run_live_debate("fake-test-key", "Example", packet=packet)
+        primary, fallback, final = DEBATE_MODELS
+        self.assertEqual(models, [primary, primary, fallback, *([final] * 6)])
+        self.assertEqual(debate["model"], f"{primary}, {final}")
+        self.assertIn(debate["judge"]["evidence_id"], debate["evidence"])
+
+    def test_companion_release_can_replace_an_incomplete_baseline_for_the_same_quarter(self):
+        board = filing(6, results=True)
+        release = Filing(filing(5).published, "Press Release", filing(5).url, True)
+        packet = prepare_debate((
+            checked(board, row(board, "consolidated", 9)),
+            checked(release, row(release, "consolidated", 9), row(release, "consolidated", 9, "profit after tax")),
+        ))
+        self.assertEqual(packet.baseline, release)
+        self.assertEqual(len(packet.entries), 2)
+        skipped, selected = packet.filings
+        self.assertEqual(skipped.selected, 0)
+        self.assertIn("another financial baseline", skipped.notes[0])
+        self.assertEqual(selected.selected, 2)
+
     def test_uses_latest_reporting_period_and_at_most_two_distinct_newer_updates(self):
         baseline = filing(5, results=True)
         restatement = filing(11, results=True)
