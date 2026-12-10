@@ -14,7 +14,7 @@ import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
 from debate_cli import replay_practice_debate, run_debate
-from company_sources import COMPANIES, MACRO, TICKERS, local_forecast_path
+from company_sources import COMPANIES, MACRO, local_forecast_path
 from desk import PRACTICE_COMPANIES, analyze
 from fact_check import fact_id, results_summary
 from forecast_cli import HORIZON, METHOD, forecast_bars, report_for_company
@@ -41,9 +41,7 @@ from nse_discovery import (
 )
 from nse_filing_evidence import verify_nse_filing
 from practice_shock import correction_document, review_feed, sample_rumour
-from paper_portfolio import (
-    DRAWDOWN_LIMIT, POSITION_LIMIT, SECTOR_LIMIT, allocate, read_candidates, sample_candidates, stress,
-)
+from paper_portfolio import DRAWDOWN_LIMIT
 from portfolio_forecasts import PORTFOLIO_UNIVERSE, build_forecast_portfolio
 from portfolio_risk import MAX_POSITION, MAX_SECTOR, MIN_CASH
 from portfolio_shocks import RULES as PAPER_SHOCK_RULES, ShockBook, apply_portfolio_shock
@@ -58,10 +56,6 @@ from shock_announcements import RATE_EXAMPLE, TAX_EXAMPLE
 STYLE = Path(__file__).with_name("frontend.css")
 RELIANCE_CHECK = Path(__file__).parent / "data" / "reliance_check.json"
 RELIANCE_DEBATE_CHECK = RELIANCE_CHECK.with_name("reliance_debate_check.json")
-COMPANY_LABELS = {
-    **{company.instrument.symbol: f"{company.instrument.name} · {company.sector}" for company in COMPANIES.values()},
-    **{symbol: f"{symbol} · {sector}" for symbol, sector in PRACTICE_COMPANIES.items()},
-}
 SESSION_LABELS = {
     "unavailable": "Unavailable",
     "calendar_unverified": "Calendar freshness unknown",
@@ -77,11 +71,15 @@ def format_change(fact):
     return f"{sign}{fact['magnitude_pct']:g}%"
 
 
-def render_brand(data_label):
+def render_brand(data_label=None):
+    badge = (
+        f'<span class="pw-environment"><span aria-hidden="true"></span>{escape(data_label)}</span>'
+        if data_label else ""
+    )
     st.html(f"""
         <header class="pw-header">
           <div class="pw-brand"><span class="pw-logo" aria-hidden="true">P</span>PromptWaves</div>
-          <span class="pw-environment"><span aria-hidden="true"></span>{escape(data_label)}</span>
+          {badge}
         </header>
     """)
 
@@ -887,8 +885,8 @@ def open_portfolio_company(key, tickers):
 def return_to_portfolio():
     st.session_state.pop("portfolio_evidence_symbol", None)
     selected = st.session_state.get("nse_search_result")
-    tab_key = f"nse_research_tabs:{selected}" if selected else "watchlist_research_tab"
-    st.session_state[tab_key] = "Paper portfolio"
+    if selected:
+        st.session_state[f"nse_research_tabs:{selected}"] = "Paper portfolio"
 
 
 def render_portfolio_companies(rows, *, key, alt, tickers=None):
@@ -928,69 +926,10 @@ def portfolio_listing(symbol):
 def render_paper_portfolio(now):
     st.header("Paper portfolio")
     st.caption("Virtual cash and simulated holdings. Educational use only.")
-    live_mode = f"{len(PORTFOLIO_UNIVERSE)}-company Yahoo snapshot"
-    options = ["Latest saved forecasts", "Sample selloff"]
     if local_yahoo_enabled():
-        options.insert(0, live_mode)
-    mode = st.radio("Portfolio inputs", options, horizontal=True, key="paper_mode", persist_state="page")
-    if mode == live_mode:
         render_forecast_portfolio(now)
-        return
-    if mode == "Sample selloff":
-        st.info("Sample inputs. The three probabilities and the selloff are hypothetical.")
-        candidates = sample_candidates()
     else:
-        st.caption("Uses local forecasts and closing prices for the latest verified NSE session.")
-        candidates = read_candidates(now)
-    portfolio = allocate(candidates)
-
-    capital, invested, cash = st.columns(3)
-    capital.metric("Starting equity", format_rupees(portfolio.capital))
-    invested.metric("Simulated holdings", format_rupees(portfolio.capital - portfolio.cash))
-    cash.metric("Cash", format_rupees(portfolio.cash))
-    st.caption(f"Limits · {POSITION_LIMIT:.0%} per company · {SECTOR_LIMIT:.0%} per sector · "
-               f"Pause at {DRAWDOWN_LIMIT:.0%} drawdown. Estimates must be above 50% to qualify.")
-    render_portfolio_companies([
-        {
-            "Company": position.candidate.ticker,
-            "Sector": position.candidate.sector,
-            "Estimate": f"{position.candidate.probability:.1%}" if position.candidate.probability is not None else "Unavailable",
-            "Allocation": format_rupees(position.value),
-            "Weight": f"{position.value / portfolio.capital:.0%}",
-            "Reason": position.reason,
-        }
-        for position in portfolio.positions
-    ], key="paper_allocation_company", alt="Allocation and reason for each company in the paper portfolio.")
-
-    st.subheader("Selloff stress test")
-    with st.form("paper_stress"):
-        sector = st.selectbox("Apply the selloff to", ["All sectors", *dict.fromkeys(c.sector for c in candidates)])
-        decline = st.slider("Price decline (%)", min_value=0, max_value=100, value=30, step=1)
-        submitted = st.form_submit_button("Run stress test", type="primary", key="run_paper_stress")
-    if submitted:
-        affected = None if sector == "All sectors" else sector
-        result = stress(portfolio, decline, sector=affected)
-        st.session_state["paper_stress_result"] = (mode, portfolio, sector, decline, result)
-
-    saved = st.session_state.get("paper_stress_result")
-    if saved is None or saved[:2] != (mode, portfolio):
-        return
-    _, _, tested_sector, tested_decline, result = saved
-    st.caption(f"Scenario · {tested_sector} down {tested_decline}% · Cash unchanged · No trading costs")
-    loss, equity, drawdown = st.columns(3)
-    loss.metric("Simulated loss", format_rupees(portfolio.capital - result.ending_equity))
-    equity.metric("Ending equity", format_rupees(result.ending_equity))
-    drawdown.metric("Drawdown from starting equity", f"{result.drawdown:.2%}")
-    changes = {position.candidate.ticker: change for position, change in result.changes}
-    render_portfolio_companies([
-        {"Company": position.candidate.ticker, "Contribution": format_rupees(changes.get(position.candidate.ticker, 0))}
-        for position in portfolio.positions
-    ], key="paper_stress_company", alt="Contribution of each company to the simulated portfolio loss.")
-    if result.paused:
-        next_allocation = allocate(candidates, capital=result.ending_equity, paused=True)
-        st.warning(f"New positions paused. The next simulated rebalance targets {format_rupees(next_allocation.cash)} in cash.")
-    else:
-        st.info(f"The {DRAWDOWN_LIMIT:.0%} drawdown threshold was not reached.")
+        st.info("Building the paper portfolio is available in the local app.")
 
 
 def edit_portfolio_universe():
@@ -1149,7 +1088,7 @@ def render_nse_search():
 
     status = st.session_state.get("nse_search_status")
     if status == "unavailable":
-        st.warning("The NSE list could not be loaded. You can still choose a watchlist or practice company below.")
+        st.warning("The NSE company directory is temporarily unavailable. Try searching again shortly.")
         return None
     if status is None:
         return None
@@ -1464,27 +1403,16 @@ def main():
     brand = st.container()
     symbol = st.session_state.get("portfolio_evidence_symbol")
     listing = None if symbol else render_nse_search()
+    with brand:
+        render_brand("Real company" if symbol or listing else None)
+    now = datetime.now(IST)
     if symbol:
-        with brand:
-            render_brand("Real company")
         st.button("Back to paper portfolio", on_click=return_to_portfolio)
-        render_nse_research(portfolio_listing(symbol), datetime.now(IST))
+        render_nse_research(portfolio_listing(symbol), now)
     elif listing is not None:
-        with brand:
-            render_brand("Real company")
-        render_nse_research(listing, datetime.now(IST))
+        render_nse_research(listing, now)
     else:
-        company = st.selectbox("Company", tuple(COMPANY_LABELS), key="company", width=320,
-                               format_func=COMPANY_LABELS.__getitem__, persist_state="page")
-        ticker = TICKERS.get(company)
-        with brand:
-            render_brand("Real company" if ticker in COMPANIES else "Fictional practice data")
-        if ticker == "RELIANCE":
-            render_reliance(datetime.now(IST))
-        elif ticker in COMPANIES:
-            render_watchlist_company(ticker, datetime.now(IST))
-        else:
-            render_practice(company)
+        render_paper_portfolio(now)
     st.html('<footer class="pw-footer">Educational paper research. No investment recommendations or real trades.</footer>')
 
 

@@ -51,15 +51,11 @@ Run `python judging_cli.py lock` after refreshing the full watchlist on the same
 
 ## Paper portfolio
 
-Open **Paper portfolio** from a company in the original watchlist selector. In the local app, choose **25-company Yahoo snapshot** and click **Build portfolio**. Every forecast uses the same verified completed NSE session and a shared NIFTY 50 benchmark. The table explains missing forecasts and cases with incomplete daily return histories. The app caches successful Yahoo histories in memory by ticker and session. **Recheck portfolio** retries missing histories for that session.
+In the local app, click **Build portfolio** on the homepage or in a company’s **Paper portfolio** tab. Every forecast uses the same verified completed NSE session and a shared NIFTY 50 benchmark. The table explains missing forecasts and cases with incomplete daily return histories. The app caches successful Yahoo histories in memory by ticker and session. **Rebuild portfolio** retries missing histories for that session.
 
 The allocation starts with ₹10 lakh in paper capital and 25 default companies. Open **Edit companies** to search the NSE equity directory, assign a risk sector to a new ticker, or remove tickers. **Rebuild portfolio** applies your selection and compares the new weights and cash with the previous build. It applies a 15% position cap, 30% sector cap, and 10% minimum cash buffer, scales down equity exposure if the historical replay exceeds 8% drawdown, and runs three scenarios on the final allocation. Future losses can exceed the historical limit. The Yahoo-backed snapshot is available on the loopback-only local app.
 
 After building a snapshot, open **Market shock**, select **RBI rate hike**, and click **Verify and rerun**. A verified hike moves 20% of each funded equity position to paper cash. A verified Reliance GST dispute moves 25% of the Reliance position to cash if held. These are simulation rules. The view links to the evidence, compares before and after weights, and checks risk again. Other verified events can update the thesis when no portfolio rule applies. Unverified claims and instructions embedded in pasted text leave holdings and cash unchanged. A verified fact in the same document can still activate its rule. Each event applies once per snapshot session, and rechecking preserves applied events for that session.
-
-In **Latest saved forecasts**, the original five-company sample allocates virtual cash to companies with a usable local close and a current probability above 50%. It caps exposure at 10% for each company and 25% for each sector. Stale or unavailable forecasts leave the corresponding money in cash.
-
-Choose **Sample selloff** to use three hypothetical estimates without depending on the local market feed. Select all sectors or one sector, enter a price decline, and click **Run stress test**. The result shows losses by company and from the starting equity. At 8% drawdown, the next simulated rebalance targets cash and blocks new positions. The stress test is a single-period scenario with no brokerage costs, cash interest, or real trades.
 
 ### Deploy on Streamlit Community Cloud
 
