@@ -4,12 +4,14 @@ import argparse
 import json
 import sys
 from datetime import date, datetime
+from functools import lru_cache
 from pathlib import Path
 from statistics import mean
 from tempfile import NamedTemporaryFile
 
 from company_sources import COMPANIES, local_forecast_path
 from market_sources import BENCHMARK, DAY, IST, REGULAR_CLOSE_READY, latest_expected_session
+from nse_directory import load_equity_directory
 
 
 HORIZON = 20
@@ -111,20 +113,52 @@ def report_for_company(ticker, bars, benchmark, as_of, expected):
     return report
 
 
+def forecast_history_span(session):
+    return {"start": session.replace(year=session.year - 5), "end": session + DAY}
+
+
+@lru_cache(maxsize=128)
+def forecast_bars(symbol, expected):
+    """Share validated closing histories between individual forecasts and portfolios."""
+    from market_cli import fetch_daily_bars
+
+    try:
+        bars = fetch_daily_bars(symbol, 10, **forecast_history_span(expected))
+    except Exception as error:
+        raise ValueError(f"Yahoo Finance could not supply closing-price history for {symbol}.") from error
+    if expected not in bars:
+        raise ValueError(f"Yahoo Finance has no close for {symbol} on {expected:%d %b %Y}.")
+    return bars
+
+
+def forecast_symbols(company):
+    ticker = company.strip().upper().removesuffix(".NS")
+    if ticker == "ALL":
+        return {symbol: entry.instrument.symbol for symbol, entry in COMPANIES.items()}
+    if ticker in COMPANIES:
+        return {ticker: COMPANIES[ticker].instrument.symbol}
+    if not any(listing.symbol == ticker for listing in load_equity_directory().listings):
+        raise ValueError(f"{company!r} is not a ticker in the NSE equity directory.")
+    return {ticker: f"{ticker}.NS"}
+
+
 def main():
     from market_cli import fetch_daily_bars
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--company", choices=(*COMPANIES, "all"), default="RELIANCE")
+    parser.add_argument("--company", default="RELIANCE", help="Exact NSE ticker, or 'all' for the watchlist.")
     args = parser.parse_args()
-    tickers = tuple(COMPANIES) if args.company == "all" else (args.company,)
+    try:
+        symbols = forecast_symbols(args.company)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
 
     as_of = datetime.now(IST)
     expected = latest_expected_session(as_of)
     if expected is None:
         print("The NSE calendar cannot verify the latest completed market session.", file=sys.stderr)
         return 1
-    span = {"start": expected.replace(year=expected.year - 5), "end": expected + DAY}
+    span = forecast_history_span(expected)
     try:
         benchmark = {
             day: close for day, (close, _) in fetch_daily_bars(BENCHMARK.symbol, 10, **span).items()
@@ -133,9 +167,9 @@ def main():
         print(f"Benchmark unavailable. {exc}", file=sys.stderr)
         return 1
     reports = {}
-    for ticker in tickers:
+    for ticker, price_symbol in symbols.items():
         try:
-            bars = fetch_daily_bars(COMPANIES[ticker].instrument.symbol, 10, **span)
+            bars = fetch_daily_bars(price_symbol, 10, **span)
             report = report_for_company(ticker, bars, benchmark, as_of, expected)
             path = local_forecast_path(ticker)
             try:
@@ -150,8 +184,9 @@ def main():
             reports[ticker] = report
         except Exception as exc:
             print(f"{ticker} forecast unavailable. {exc}", file=sys.stderr)
-    print(json.dumps(reports.get(args.company, reports), indent=2))
-    return 0 if len(reports) == len(tickers) and all(r["session"] == expected.isoformat() for r in reports.values()) else 1
+    ticker = args.company.strip().upper().removesuffix(".NS")
+    print(json.dumps(reports.get(ticker, reports), indent=2))
+    return 0 if len(reports) == len(symbols) and all(r["session"] == expected.isoformat() for r in reports.values()) else 1
 
 
 if __name__ == "__main__":

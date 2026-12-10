@@ -6,7 +6,7 @@ from datetime import date, datetime
 from html.parser import HTMLParser
 from io import BytesIO
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -39,10 +39,11 @@ class IssuerOnly(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch_notice_source(url):
-    with build_opener(IssuerOnly()).open(url, timeout=5) as response:
-        content = response.read(2_000_001)
-    if len(content) > 2_000_000:
+def fetch_notice_source(url, *, max_bytes=2_000_000, headers=None):
+    request = Request(url, headers=headers or {})
+    with build_opener(IssuerOnly()).open(request, timeout=5) as response:
+        content = response.read(max_bytes + 1)
+    if len(content) > max_bytes:
         raise ValueError("The source exceeded the size limit.")
     return content
 

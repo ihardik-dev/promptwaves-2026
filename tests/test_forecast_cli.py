@@ -1,9 +1,21 @@
 import unittest
 from datetime import date, datetime, timedelta
 from statistics import mean
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from forecast_cli import HOLDOUT, HORIZON, MIN_TRAIN, build_forecast
+from forecast_cli import HOLDOUT, HORIZON, MIN_TRAIN, build_forecast, forecast_symbols
 from market_sources import IST
+from nse_directory import Listing
+
+
+class ForecastSymbolTests(unittest.TestCase):
+    def test_exact_directory_symbol_can_use_existing_price_provider(self):
+        directory = SimpleNamespace(listings=(Listing("M&M", "Mahindra & Mahindra"),))
+        with patch("forecast_cli.load_equity_directory", return_value=directory):
+            self.assertEqual(forecast_symbols("m&m.ns"), {"M&M": "M&M.NS"})
+            with self.assertRaisesRegex(ValueError, "not a ticker"):
+                forecast_symbols("m")
 
 
 class ForecastTests(unittest.TestCase):

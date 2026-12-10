@@ -104,12 +104,17 @@ def check_event(event, fetch):
 
 
 def review_peer_shock(ticker, item, as_of, *, fetch=fetch_notice_source):
+    return review_shock_claims(item, as_of, event=EVENTS[ticker], cutoff=DEBATES[ticker].cutoff, fetch=fetch)
+
+
+def review_shock_claims(item, as_of, *, event=None, cutoff=None, fetch=fetch_notice_source):
     if not item.strip() or len(item) > 2_000 or len(item.splitlines()) > 20:
         raise ValueError("Enter a feed item with up to 2,000 characters and 20 lines.")
-    event = EVENTS[ticker]
-    event_pattern = re.compile(re.escape(event.headline) + r" on (\d{4}-\d{2}-\d{2})\.?", re.IGNORECASE)
+    event_pattern = (re.compile(re.escape(event.headline) + r" on (\d{4}-\d{2}-\d{2})\.?", re.IGNORECASE)
+                     if event else None)
     lines = [" ".join(line.split()) for line in item.splitlines() if line.strip()]
-    matches = [(ANNOUNCEMENTS["rate"].fullmatch(line), event_pattern.fullmatch(line)) for line in lines]
+    matches = [(ANNOUNCEMENTS["rate"].fullmatch(line), event_pattern.fullmatch(line) if event_pattern else None)
+               for line in lines]
     if sum(bool(rate or corporate) for rate, corporate in matches) > 3:
         raise ValueError("Review up to three supported claims at a time.")
 
@@ -131,7 +136,7 @@ def review_peer_shock(ticker, item, as_of, *, fetch=fetch_notice_source):
             continue
         if day > now:
             outcomes.append(ReviewedClaim(line, "excluded", "The claim is dated after this review."))
-        elif day <= DEBATES[ticker].cutoff:
+        elif cutoff is not None and day <= cutoff:
             outcomes.append(ReviewedClaim(line, "excluded", "The claim falls on or before the baseline evidence cutoff."))
         elif rate:
             outcomes.append(ReviewedClaim(line, **review_rate(rate, day, fetch, rate_cache)))
