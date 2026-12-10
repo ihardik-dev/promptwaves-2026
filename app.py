@@ -706,7 +706,7 @@ def render_paper_portfolio(now):
 
 def edit_portfolio_universe():
     universe = st.session_state.setdefault("paper_portfolio_universe", PORTFOLIO_UNIVERSE.copy())
-    with st.expander("Edit companies"):
+    with st.expander("Edit companies", expanded=True):
         with st.form("paper_nse_search"):
             query = st.text_input("Search NSE by name or ticker", key="paper_nse_query", max_chars=100)
             search = st.form_submit_button("Search NSE", key="paper_nse_submit")
@@ -838,7 +838,7 @@ def render_nse_search():
     with st.form("nse_company_search", border=False):
         with st.container(horizontal=True, vertical_alignment="bottom"):
             query = st.text_input("Search NSE companies", placeholder="Company name or NSE ticker", max_chars=100)
-            submitted = st.form_submit_button("Search", type="primary")
+            submitted = st.form_submit_button("Search", type="primary", key="nse_company_search_button")
 
     if submitted:
         st.session_state["nse_search_result"] = None

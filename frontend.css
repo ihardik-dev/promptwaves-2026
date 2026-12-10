@@ -33,7 +33,7 @@
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  background: #14684f;
+  background: #e54826;
   color: #fff;
   font-weight: 750;
 }
@@ -135,6 +135,13 @@ div[data-testid="stTabs"] [role="tab"] { font-weight: 650; }
 .pw-metric > small { color: #576e64; font-size: .78rem; }
 .pw-up { color: #14684f; }
 .pw-down { color: #a43a42; }
+
+.st-key-build_forecast_portfolio button,
+.st-key-nse_company_search_button button {
+  background: #111 !important;
+  color: #fff !important;
+  border-color: #111 !important;
+}
 
 .pw-feed-quote {
   white-space: pre-wrap;
