@@ -32,7 +32,7 @@ from market_sources import (
     latest_expected_session,
     session_freshness,
 )
-from nse_directory import NSE_EQUITY_PAGE, RESULT_LIMIT, load_equity_directory, search_equities
+from nse_directory import Listing, NSE_EQUITY_PAGE, RESULT_LIMIT, load_equity_directory, search_equities
 from nse_debate import prepare_debate
 from nse_debate_history import DebateHistory, evidence_rows
 from nse_discovery import (
@@ -70,7 +70,6 @@ SESSION_LABELS = {
     "latest_expected_close": "Latest expected close",
 }
 RESEARCH_TABS = ("Evidence", "Analyst debate", "Forecast", "Market shock", "Paper portfolio", "Feed")
-NSE_RESEARCH_TABS = ("Evidence", "Analyst debate", "Forecast", "Market shock", "Feed")
 
 
 def format_change(fact):
@@ -258,7 +257,9 @@ def render_shock(company, scenarios):
 def render_reliance(now):
     st.title("Reliance Industries")
     st.caption("NSE · RELIANCE · Benchmark NIFTY 50")
-    evidence, debate, forecast, shock, portfolio, feed = st.tabs(RESEARCH_TABS)
+    evidence, debate, forecast, shock, portfolio, feed = st.tabs(
+        RESEARCH_TABS, key="watchlist_research_tab", on_change="rerun",
+    )
     with evidence:
         render_filing_discovery("RELIANCE")
         render_reliance_evidence(now)
@@ -633,7 +634,9 @@ def render_weight_comparison(before, after, *, shock=False):
     new_weights = {p.candidate.ticker: p.value / after.capital for p in after.positions}
     current_notes = {p.candidate.ticker: p.reason for p in after.positions}
     changes = []
-    for ticker in sorted(old_weights.keys() | new_weights.keys()):
+    tickers = sorted(old_weights.keys() | new_weights.keys())
+    links = []
+    for ticker in tickers:
         old, new = old_weights.get(ticker, 0), new_weights.get(ticker, 0)
         if ticker not in old_weights:
             changes.append((f"{ticker} (added)", old, new, f"Added to the list. {current_notes[ticker]}"))
@@ -642,15 +645,19 @@ def render_weight_comparison(before, after, *, shock=False):
         elif old != new:
             action = "Trimmed after the verified shock." if shock else "Weight recalculated on rebuild."
             changes.append((ticker, old, new, f"{action} {current_notes[ticker]}"))
+        else:
+            continue
+        links.append(ticker)
     old_cash, new_cash = before.cash / before.capital, after.cash / after.capital
     cash_note = ("More of the portfolio stayed in cash." if new_cash > old_cash else
                  "The rebuilt portfolio invested more overall." if new_cash < old_cash else "Cash weight stayed the same.")
-    changes.append(("Paper cash", old_cash, new_cash, cash_note))
-    st.table([
-        {"Holding": ticker, "Before": f"{old:.2%}", "After": f"{new:.2%}",
+    render_portfolio_companies([
+        {"Company": ticker, "Before": f"{old:.2%}", "After": f"{new:.2%}",
          "Change (pp)": f"{(new - old) * 100:+.2f}", "Why it changed": note}
         for ticker, old, new, note in changes
-    ], alt="Changed position weights and paper cash before and after the update.")
+    ], key="shock_comparison_company" if shock else "rebuild_comparison_company",
+       alt="Changed company weights before and after the update.", tickers=tuple(links))
+    st.caption(f"Paper cash · {old_cash:.2%} → {new_cash:.2%} · {cash_note}")
 
 
 def local_yahoo_enabled():
@@ -779,7 +786,9 @@ def render_watchlist_company(ticker, now):
     company = COMPANIES[ticker]
     st.title(company.instrument.name)
     st.caption(f"NSE · {ticker} · {company.sector} · Benchmark NIFTY 50")
-    evidence, debate, forecast, shock, portfolio, feed = st.tabs(RESEARCH_TABS)
+    evidence, debate, forecast, shock, portfolio, feed = st.tabs(
+        RESEARCH_TABS, key="watchlist_research_tab", on_change="rerun",
+    )
     with evidence:
         if ticker in FILING_FEEDS:
             render_filing_discovery(ticker)
@@ -867,6 +876,55 @@ def format_rupees(value):
     return f"₹{value:,.2f}"
 
 
+def open_portfolio_company(key, tickers):
+    row = st.session_state[key].row
+    if 0 <= row < len(tickers) and tickers[row]:
+        symbol = tickers[row]
+        st.session_state["portfolio_evidence_symbol"] = symbol
+        st.session_state[f"nse_research_tabs:{symbol}"] = "Evidence"
+
+
+def return_to_portfolio():
+    st.session_state.pop("portfolio_evidence_symbol", None)
+    selected = st.session_state.get("nse_search_result")
+    tab_key = f"nse_research_tabs:{selected}" if selected else "watchlist_research_tab"
+    st.session_state[tab_key] = "Paper portfolio"
+
+
+def render_portfolio_companies(rows, *, key, alt, tickers=None):
+    if not rows:
+        return
+    if tickers is None:
+        tickers = tuple(row["Company"] for row in rows)
+    st.dataframe(
+        rows,
+        hide_index=True,
+        alt=alt,
+        column_config={
+            "Company": st.column_config.ButtonColumn(
+                "Company", key=key, type="tertiary", help="Open the company's Evidence tab",
+                on_click=open_portfolio_company, args=(key, tickers),
+            ),
+        },
+    )
+
+
+def portfolio_listing(symbol):
+    try:
+        directory = load_equity_directory()
+    except (OSError, ValueError):
+        directory = None
+    if directory is not None:
+        listing = next((item for item in directory.listings if item.symbol == symbol), None)
+        if listing is not None:
+            competitors = st.session_state.setdefault("nse_news_competitors", {})
+            if symbol not in competitors:
+                competitors[symbol] = competing_news_names(listing.name, (item.name for item in directory.listings))
+            return listing
+    company = COMPANIES.get(symbol)
+    return Listing(symbol, company.instrument.name if company else symbol)
+
+
 def render_paper_portfolio(now):
     st.header("Paper portfolio")
     st.caption("Virtual cash and simulated holdings. Educational use only.")
@@ -874,7 +932,7 @@ def render_paper_portfolio(now):
     options = ["Latest saved forecasts", "Sample selloff"]
     if local_yahoo_enabled():
         options.insert(0, live_mode)
-    mode = st.radio("Portfolio inputs", options, horizontal=True, key="paper_mode")
+    mode = st.radio("Portfolio inputs", options, horizontal=True, key="paper_mode", persist_state="page")
     if mode == live_mode:
         render_forecast_portfolio(now)
         return
@@ -892,7 +950,7 @@ def render_paper_portfolio(now):
     cash.metric("Cash", format_rupees(portfolio.cash))
     st.caption(f"Limits · {POSITION_LIMIT:.0%} per company · {SECTOR_LIMIT:.0%} per sector · "
                f"Pause at {DRAWDOWN_LIMIT:.0%} drawdown. Estimates must be above 50% to qualify.")
-    st.table([
+    render_portfolio_companies([
         {
             "Company": position.candidate.ticker,
             "Sector": position.candidate.sector,
@@ -902,7 +960,7 @@ def render_paper_portfolio(now):
             "Reason": position.reason,
         }
         for position in portfolio.positions
-    ], alt="Allocation and reason for each company in the paper portfolio.")
+    ], key="paper_allocation_company", alt="Allocation and reason for each company in the paper portfolio.")
 
     st.subheader("Selloff stress test")
     with st.form("paper_stress"):
@@ -924,10 +982,10 @@ def render_paper_portfolio(now):
     equity.metric("Ending equity", format_rupees(result.ending_equity))
     drawdown.metric("Drawdown from starting equity", f"{result.drawdown:.2%}")
     changes = {position.candidate.ticker: change for position, change in result.changes}
-    st.table([
+    render_portfolio_companies([
         {"Company": position.candidate.ticker, "Contribution": format_rupees(changes.get(position.candidate.ticker, 0))}
         for position in portfolio.positions
-    ], alt="Contribution of each company to the simulated portfolio loss.")
+    ], key="paper_stress_company", alt="Contribution of each company to the simulated portfolio loss.")
     if result.paused:
         next_allocation = allocate(candidates, capital=result.ending_equity, paused=True)
         st.warning(f"New positions paused. The next simulated rebalance targets {format_rupees(next_allocation.cash)} in cash.")
@@ -1034,9 +1092,10 @@ def render_forecast_portfolio(now):
                 "The engine reduced equity exposure and moved the difference to cash.")
 
     st.subheader("Allocation")
-    st.dataframe([
+    st.caption("Select a company to open its Evidence tab.")
+    render_portfolio_companies([
         {
-            "NSE symbol": position.candidate.ticker,
+            "Company": position.candidate.ticker,
             "Risk sector": position.candidate.sector,
             "Forecast": f"{position.candidate.probability:.1%}" if position.candidate.probability is not None else "Unavailable",
             "Weight": f"{position.value / capital:.2%}",
@@ -1044,7 +1103,7 @@ def render_forecast_portfolio(now):
             "Why this weight": position.reason,
         }
         for position in sorted(portfolio.positions, key=lambda position: -position.value)
-    ], hide_index=True, alt="Forecast availability, allocations and sizing decisions for the selected companies.")
+    ], key="forecast_allocation_company", alt="Forecast availability, allocations and sizing decisions for the selected companies.")
 
     comparison = st.session_state.get("paper_rebuild_comparison")
     if comparison and comparison[0] == expected:
@@ -1107,7 +1166,8 @@ def render_nse_search():
     if len(matches) == RESULT_LIMIT:
         st.caption(f"Showing up to {RESULT_LIMIT} matches. Enter more of the name to narrow your search.")
     selected = st.selectbox("NSE search results", tuple(matches), index=None, key="nse_search_result",
-                            format_func=lambda symbol: matches[symbol].label, placeholder="Select a company")
+                            format_func=lambda symbol: matches[symbol].label, placeholder="Select a company",
+                            persist_state="page")
     return matches.get(selected)
 
 
@@ -1368,8 +1428,8 @@ def refresh_nse_evidence(listing):
 def render_nse_research(listing, now):
     st.title(listing.name)
     st.caption(f"NSE · {listing.symbol}")
-    evidence, debate, forecast, shock, feed = st.tabs(
-        NSE_RESEARCH_TABS, key=f"nse_research_tabs:{listing.symbol}", on_change="rerun",
+    evidence, debate, forecast, shock, portfolio, feed = st.tabs(
+        RESEARCH_TABS, key=f"nse_research_tabs:{listing.symbol}", on_change="rerun",
     )
     with evidence:
         refresh = st.button("Refresh NSE evidence", key=f"refresh_nse:{listing.symbol}")
@@ -1390,6 +1450,9 @@ def render_nse_research(listing, now):
             render_company_forecast(listing.symbol, now, instrument=instrument, on_demand=True)
     with shock:
         render_nse_shock(listing, now)
+    if portfolio.open:
+        with portfolio:
+            render_paper_portfolio(now)
     with feed, st.skeleton(height=260):
         competitors = st.session_state.get("nse_news_competitors", {}).get(listing.symbol, ())
         render_nse_news(listing.name, competitors)
@@ -1399,8 +1462,14 @@ def main():
     st.set_page_config(page_title="PromptWaves | Research desk", layout="wide")
     st.html(STYLE)
     brand = st.container()
-    listing = render_nse_search()
-    if listing is not None:
+    symbol = st.session_state.get("portfolio_evidence_symbol")
+    listing = None if symbol else render_nse_search()
+    if symbol:
+        with brand:
+            render_brand("Real company")
+        st.button("Back to paper portfolio", on_click=return_to_portfolio)
+        render_nse_research(portfolio_listing(symbol), datetime.now(IST))
+    elif listing is not None:
         with brand:
             render_brand("Real company")
         render_nse_research(listing, datetime.now(IST))
